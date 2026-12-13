@@ -992,6 +992,47 @@ describe("scan history", () => {
   });
 });
 
+describe("ordering of listings found by the same scan", () => {
+  it("puts the newest posting first wherever the chosen sort leaves listings level", async () => {
+    const owner = await setUpOwner("scanner-ordering@example.com");
+    // Without AI matching nothing is scored, so every listing is level on match score.
+    await m.preferences.saveJobSearchPreferences(owner, { ...PREFERENCES, aiMatchingEnabled: false });
+    await scan(owner);
+    const list = (sort: "priority" | "score" | "posted" | "discovered") =>
+      m.listings.listListings(owner, { status: "all", sort }).then((result) => result.listings);
+    type Listings = Awaited<ReturnType<typeof list>>;
+    const posted = (listings: Listings) => listings.map((listing) => listing.postedAt?.toISOString() ?? "");
+    const newestFirst = (dates: string[]) => [...dates].sort().reverse();
+
+    const byDiscovered = await list("discovered");
+    expect(byDiscovered).toHaveLength(5);
+    expect(new Set(posted(byDiscovered)).size).toBe(5);
+    expect(posted(byDiscovered)).toEqual(newestFirst(posted(byDiscovered)));
+    // One scan is one moment of discovery, not one moment per saved row.
+    expect(new Set(byDiscovered.map((listing) => listing.discoveredAt.getTime())).size).toBe(1);
+
+    const byScore = await list("score");
+    expect(byScore.every((listing) => listing.matchScore === null)).toBe(true);
+    expect(posted(byScore)).toEqual(newestFirst(posted(byScore)));
+
+    const byPriority = await list("priority");
+    for (const status of new Set(byPriority.map((listing) => listing.sponsorshipStatus))) {
+      const group = byPriority.filter((listing) => listing.sponsorshipStatus === status);
+      expect(posted(group)).toEqual(newestFirst(posted(group)));
+    }
+
+    expect(posted(await list("posted"))).toEqual(newestFirst(posted(byDiscovered)));
+    await m.prisma.user.delete({ where: { id: owner } });
+  });
+
+  it("keeps the earlier discovery date of a listing that a later scan finds again", async () => {
+    const before = await byTitle(ownerId, "Staff Frontend Engineer");
+    await scan(ownerId);
+    const after = await byTitle(ownerId, "Staff Frontend Engineer");
+    expect(after.discoveredAt.getTime()).toBe(before.discoveredAt.getTime());
+  });
+});
+
 describe("ownership boundaries", () => {
   it("keeps one owner's listings, scans and preferences from another", async () => {
     const listing = await byTitle(ownerId, "Staff Frontend Engineer");
