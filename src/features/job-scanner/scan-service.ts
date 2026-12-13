@@ -260,7 +260,7 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
     for (const candidate of unique) {
       let saved;
       try {
-        saved = await saveCandidate(ownerId, scanId, candidate);
+        saved = await saveCandidate(ownerId, scanId, candidate, scan.startedAt);
       } catch (error) {
         // One listing that cannot be stored must not cost the scan every other listing.
         saveFailures += 1;
@@ -339,7 +339,12 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
             { analysis: { is: { status: "failed", attempts: { lt: SCAN_LIMITS.maxAnalysisAttempts } } } },
           ],
         },
-        orderBy: [{ sponsorshipRank: "asc" }, { discoveredAt: "desc" }],
+        orderBy: [
+          { sponsorshipRank: "asc" },
+          { discoveredAt: "desc" },
+          { postedAt: { sort: "desc", nulls: "last" } },
+          { id: "asc" },
+        ],
         take: preferences.maxAnalysesPerScan,
         select: { id: true },
       });

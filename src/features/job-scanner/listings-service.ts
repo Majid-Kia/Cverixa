@@ -141,11 +141,16 @@ export interface SaveOutcome {
  * source's id, by its URL or by the same company, title and place, is updated
  * in place: its metadata and "last seen" time change, its tracking status and
  * history do not. Only a job seen for the first time creates a listing.
+ *
+ * `discoveredAt` is the moment a new listing counts as discovered. A scan
+ * passes its own start time, so every listing it finds shares one discovery
+ * time and the results can be ordered by posting date within the scan.
  */
 export async function saveCandidate(
   ownerId: string,
   scanId: string | null,
   candidate: Candidate,
+  discoveredAt?: Date,
 ): Promise<SaveOutcome> {
   const now = new Date();
   const existing =
@@ -178,6 +183,7 @@ export async function saveCandidate(
         description: candidate.description,
         descriptionHash: candidate.descriptionHash,
         postedAt: candidate.postedAt,
+        discoveredAt: discoveredAt ?? now,
         firstScanId: scanId,
         lastScanId: scanId,
         ...visaColumns(candidate.visa),
@@ -271,15 +277,22 @@ export async function listListings(
   if ((LISTING_STATUSES as readonly string[]).includes(status)) where.status = status;
   else if (status !== "all") where.status = { notIn: ["dismissed", "rejected"] };
 
+  // Listings that are level on the chosen order are shown newest posting first. The id makes the
+  // order total, so listings that are level on everything keep their place between page loads.
+  const newestFirst: Prisma.JobListingOrderByWithRelationInput[] = [
+    { postedAt: nullsLast("desc") },
+    { discoveredAt: "desc" },
+    { id: "asc" },
+  ];
   const orderBy: Prisma.JobListingOrderByWithRelationInput[] =
     filters.sort === "score"
-      ? [{ matchScore: nullsLast("desc") }, { discoveredAt: "desc" }]
+      ? [{ matchScore: nullsLast("desc") }, ...newestFirst]
       : filters.sort === "posted"
-        ? [{ postedAt: nullsLast("desc") }, { discoveredAt: "desc" }]
+        ? newestFirst
         : filters.sort === "discovered"
-          ? [{ discoveredAt: "desc" }]
+          ? [{ discoveredAt: "desc" }, { postedAt: nullsLast("desc") }, { id: "asc" }]
           : // Confirmed sponsorship first, then possible; best match first within each.
-            [{ sponsorshipRank: "asc" }, { matchScore: nullsLast("desc") }, { discoveredAt: "desc" }];
+            [{ sponsorshipRank: "asc" }, { matchScore: nullsLast("desc") }, ...newestFirst];
 
   const [rows, total] = await Promise.all([
     prisma.jobListing.findMany({
