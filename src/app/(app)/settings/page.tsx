@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Alert, Card, CardTitle, PageHeader } from "@/components/ui/card";
 import { SettingsTabs } from "@/components/settings-tabs";
 import { getAISettings } from "@/features/ai-settings/service";
+import { resumeTailoringTimeoutMs } from "@/features/resume-tailoring/timeout";
 import { getEnv, isProduction } from "@/lib/env";
 import { chatgptConnection, chatgptOrigin } from "@/server/ai/chatgpt/session";
 import { requireUser } from "@/server/security/session";
@@ -112,7 +113,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
             <div>
               <dt className="font-medium">Request timeout</dt>
-              <dd className="text-muted">{env.AI_TIMEOUT_MS} ms (AI_TIMEOUT_MS)</dd>
+              <dd className="text-muted">
+                {env.AI_TIMEOUT_MS} ms (AI_TIMEOUT_MS) · resume generation:{" "}
+                {resumeTailoringTimeoutMs(undefined, env.AI_TIMEOUT_MS)} ms
+              </dd>
             </div>
           </dl>
           <p className="text-muted mt-4 text-xs">

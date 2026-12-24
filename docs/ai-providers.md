@@ -33,7 +33,7 @@ Errors are normalised into `AIProviderError` categories: `not_configured`, `auth
 | `ANTHROPIC_API_KEY`       | Enables the Anthropic adapter                                                                |
 | `OLLAMA_BASE_URL`         | Ollama endpoint reachable **from the application server** (default `http://localhost:11434`) |
 | `OLLAMA_ALLOWED_HOSTS`    | Production only: comma-separated `host[:port]` allow-list; empty disables Ollama             |
-| `AI_TIMEOUT_MS`           | Per-request timeout (default 120000)                                                         |
+| `AI_TIMEOUT_MS`           | Per-request timeout (default 120000); resume generation waits at least 300000                |
 | `AI_ENABLE_MOCK_PROVIDER` | `true` exposes the deterministic mock provider (tests/demos only)                            |
 
 Per-owner preferences (default provider, model id, optional timeout override) are stored in `AIProviderConfiguration` through the **AI Settings** page. The page shows whether a key is configured but never the key itself.

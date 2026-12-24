@@ -14,7 +14,7 @@ Cverixa runs anywhere Node.js 22+ and Chromium are available. A container is the
 | `ANTHROPIC_API_KEY`                           | optional            | Enables Anthropic                                                                           |
 | `OLLAMA_BASE_URL`                             | optional            | Ollama endpoint reachable from the server                                                   |
 | `OLLAMA_ALLOWED_HOSTS`                        | production          | Allow-list for Ollama hosts (`host:port,...`)                                               |
-| `AI_TIMEOUT_MS`                               | optional            | Default 120000                                                                              |
+| `AI_TIMEOUT_MS`                               | optional            | Default 120000; resume generation waits at least 300000                                     |
 | `IMPORT_MAX_FILE_SIZE_MB`, `IMPORT_MAX_PAGES` | optional            | Upload limits (defaults 10 / 10)                                                            |
 | `CHROMIUM_EXECUTABLE_PATH`                    | optional            | Use a system Chromium instead of the Playwright-managed one                                 |
 | `CRON_SECRET`                                 | for scheduled scans | Bearer token for `/api/cron/job-scan` (24+ characters). The endpoint is disabled without it |

@@ -5,6 +5,7 @@ import { confirmedFactsOnly } from "@/features/career-profile/schema";
 import { appendProfileAdditions, appendProfileFact, getProfileSnapshot } from "@/features/career-profile/service";
 import { analyzeJobDescription, getJobDescription } from "@/features/job-analysis/service";
 import { appendRevision, createResume, type ResumeRevisionView } from "@/features/resume-history/service";
+import { getEnv } from "@/lib/env";
 import { AppError, NotFoundError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { buildResumeTailoringUserPrompt, RESUME_TAILORING_SYSTEM_PROMPT } from "@/server/ai/prompts/resume-tailoring";
@@ -41,6 +42,7 @@ import {
   type Proposal,
   type ProposalDecision,
 } from "./schema";
+import { resumeTailoringTimeoutMs } from "./timeout";
 import { z } from "zod";
 
 export interface GenerateResumeInput {
@@ -173,7 +175,7 @@ export async function generateResume(
       task: "resume_tailoring",
       providerId: selection.providerId,
       modelId: selection.modelId,
-      timeoutMs: selection.timeoutMs,
+      timeoutMs: resumeTailoringTimeoutMs(selection.timeoutMs, getEnv().AI_TIMEOUT_MS),
       schema: tailoringAiOutputSchema,
       system: RESUME_TAILORING_SYSTEM_PROMPT,
       user: buildResumeTailoringUserPrompt({
