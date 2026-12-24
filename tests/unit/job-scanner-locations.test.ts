@@ -119,6 +119,8 @@ describe("country matching (acceptance scenario 3)", () => {
       requireSponsorship: false,
       excludeWorkAuthRequired: false,
       excludeNoSponsorship: false,
+      maxPostingAgeDays: 0,
+      englishOnly: false,
     };
     const job = (id: string, location: string): SourceJob => ({
       externalId: id,

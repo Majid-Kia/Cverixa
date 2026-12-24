@@ -5,7 +5,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { Alert, Card, CardTitle } from "@/components/ui/card";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/fields";
 import { saveJobSearchPreferencesAction } from "@/features/job-scanner/actions";
-import { WORK_ARRANGEMENTS, WORK_ARRANGEMENT_LABELS } from "@/features/job-scanner/constants";
+import { POSTING_AGE_CHOICES, WORK_ARRANGEMENTS, WORK_ARRANGEMENT_LABELS } from "@/features/job-scanner/constants";
 import type { JobSearchPreferencesInput } from "@/features/job-scanner/schema";
 import { initialActionState } from "@/lib/action-result";
 import { CountryPicker } from "./country-picker";
@@ -55,6 +55,10 @@ const WEIGHTS: Array<{ name: string; key: keyof JobSearchPreferencesInput["rubri
 export function PreferencesForm(props: Props) {
   const [state, action] = useActionState(saveJobSearchPreferencesAction, initialActionState);
   const { preferences } = props;
+  // A value saved outside the offered choices is still shown and kept.
+  const ageChoices = [...new Set<number>([...POSTING_AGE_CHOICES, preferences.maxPostingAgeDays])].sort((a, b) =>
+    a === 0 ? 1 : b === 0 ? -1 : a - b,
+  );
   return (
     <form action={action} className="space-y-4">
       <Card>
@@ -102,6 +106,37 @@ export function PreferencesForm(props: Props) {
             ))}
           </div>
         </fieldset>
+      </Card>
+
+      <Card>
+        <CardTitle>
+          <span id="freshness">Freshness and language</span>
+        </CardTitle>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field
+            label="Published within"
+            htmlFor="maxPostingAgeDays"
+            hint="Older postings are left out of scans and hidden from the list. Company career pages often keep a posting up for months or years."
+          >
+            <Select id="maxPostingAgeDays" name="maxPostingAgeDays" defaultValue={preferences.maxPostingAgeDays}>
+              {ageChoices.map((days) => (
+                <option key={days} value={days}>
+                  {days === 0 ? "Any time" : `The last ${days} days`}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Toggle
+            name="englishOnly"
+            label="Jobs for English speakers only"
+            hint='Leave out postings written in another language, and postings in English that require one ("fluent German", "Dutch C1"). A language named as a plus does not count.'
+            defaultChecked={preferences.englishOnly}
+          />
+        </div>
+        <p className="text-muted mt-3 text-xs">
+          Listings you saved, applied to or imported yourself are never hidden. A posting a company has taken down is
+          marked &ldquo;No longer listed&rdquo; and hidden as well.
+        </p>
       </Card>
 
       <Card>

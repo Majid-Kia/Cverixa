@@ -98,6 +98,10 @@ export default async function ScanDetailPage({ params }: { params: Promise<{ id:
               <dd className="tabular-nums">{scan.duplicateCount}</dd>
             </div>
             <div className="flex justify-between gap-3">
+              <dt className="text-muted">Marked as no longer listed</dt>
+              <dd className="tabular-nums">{scan.diagnostics.closed}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
               <dt className="text-muted">Left out by your filters</dt>
               <dd className="tabular-nums">{scan.filteredCount}</dd>
             </div>

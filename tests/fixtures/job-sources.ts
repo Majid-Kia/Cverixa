@@ -165,28 +165,118 @@ export const LEVER_BOARD = [
   },
 ];
 
-export const REMOTIVE_FEED = {
-  "0-legal-notice": "fixture",
+export const HIMALAYAS_SEARCH = {
+  comments: "fixture",
+  totalCount: 2,
   jobs: [
     {
-      id: 900001,
-      url: "https://remotive.com/remote-jobs/software-dev/senior-frontend-engineer-900001",
+      guid: "https://himalayas.app/companies/driftwood-labs/jobs/senior-frontend-engineer",
       title: "Senior Frontend Engineer",
-      company_name: "Driftwood Labs",
-      candidate_required_location: "Europe",
-      publication_date: "2026-11-19T14:58:42",
-      description: "<p>Fully remote React role for candidates in Europe.</p>",
+      companyName: "Driftwood Labs",
+      companySlug: "driftwood-labs",
+      // No restriction: open to applicants anywhere.
+      locationRestrictions: [],
+      description: "<p>Fully remote React role, open worldwide.</p>",
+      pubDate: 1795100322,
+      expiryDate: 4102444800,
+      applicationLink: "https://himalayas.app/companies/driftwood-labs/jobs/senior-frontend-engineer?utm_source=api",
     },
     {
-      id: 900002,
-      url: "https://remotive.com/remote-jobs/software-dev/frontend-engineer-900002",
+      guid: "https://himalayas.app/companies/prairie-systems/jobs/frontend-engineer",
       title: "Frontend Engineer",
-      company_name: "Prairie Systems",
-      candidate_required_location: "USA, Canada",
-      publication_date: "2026-11-18T10:00:00",
+      companyName: "Prairie Systems",
+      companySlug: "prairie-systems",
+      locationRestrictions: ["United States", "Canada"],
       description: "<p>Remote in North America only.</p>",
+      pubDate: 1795000000,
+      expiryDate: 4102444800,
+      applicationLink: "https://himalayas.app/companies/prairie-systems/jobs/frontend-engineer?utm_source=api",
     },
   ],
+};
+
+/** One company on SmartRecruiters: the list carries no posting text, the detail does. */
+export const SMARTRECRUITERS_LIST = {
+  offset: 0,
+  limit: 100,
+  totalFound: 4,
+  content: [
+    {
+      id: "744000000000001",
+      name: "Senior Frontend Engineer",
+      company: { identifier: "Havenwerk", name: "Havenwerk" },
+      releasedDate: "2026-11-20T09:00:00.000Z",
+      location: {
+        city: "Rotterdam",
+        country: "nl",
+        remote: false,
+        hybrid: true,
+        fullLocation: "Rotterdam, , Netherlands",
+      },
+      language: { code: "en", label: "English" },
+    },
+    {
+      id: "744000000000002",
+      name: "Frontend Engineer",
+      company: { identifier: "Havenwerk", name: "Havenwerk" },
+      releasedDate: "2026-11-19T09:00:00.000Z",
+      location: {
+        city: "Rotterdam",
+        country: "nl",
+        remote: false,
+        hybrid: false,
+        fullLocation: "Rotterdam, , Netherlands",
+      },
+      // Stated as Dutch by the source: its text is not requested when English is wanted.
+      language: { code: "nl", label: "Dutch" },
+    },
+    {
+      id: "744000000000003",
+      name: "Frontend Engineer",
+      company: { identifier: "Havenwerk", name: "Havenwerk" },
+      releasedDate: "2026-11-18T09:00:00.000Z",
+      location: {
+        city: "Singapore",
+        country: "sg",
+        remote: false,
+        hybrid: false,
+        fullLocation: "Singapore, , Singapore",
+      },
+      language: { code: "en", label: "English" },
+    },
+    {
+      id: "744000000000004",
+      name: "Warehouse Planner",
+      company: { identifier: "Havenwerk", name: "Havenwerk" },
+      releasedDate: "2026-11-18T09:00:00.000Z",
+      location: {
+        city: "Rotterdam",
+        country: "nl",
+        remote: false,
+        hybrid: false,
+        fullLocation: "Rotterdam, , Netherlands",
+      },
+      language: { code: "en", label: "English" },
+    },
+  ],
+};
+
+export const SMARTRECRUITERS_DETAIL = {
+  id: "744000000000001",
+  name: "Senior Frontend Engineer",
+  postingUrl: "https://jobs.smartrecruiters.com/Havenwerk/744000000000001-senior-frontend-engineer",
+  applyUrl: "https://jobs.smartrecruiters.com/Havenwerk/744000000000001-senior-frontend-engineer?oga=true",
+  jobAd: {
+    sections: {
+      companyDescription: {
+        title: "Company Description",
+        text: "<p>Havenwerk builds software for port logistics.</p>",
+      },
+      jobDescription: { title: "Job Description", text: "<p>Own our React and TypeScript planning tools.</p>" },
+      qualifications: { title: "Qualifications", text: "<ul><li>Required: React and TypeScript</li></ul>" },
+      additionalInformation: { title: "Additional Information", text: "<p>We offer visa sponsorship.</p>" },
+    },
+  },
 };
 
 export interface FetchCall {
@@ -229,5 +319,7 @@ export const ALL_SOURCES_OK: Route[] = [
   { match: "boards-api.greenhouse.io/v1/boards/kanaal/jobs", body: GREENHOUSE_BOARD },
   { match: "api.ashbyhq.com/posting-api/job-board/nordlicht", body: ASHBY_BOARD },
   { match: "api.lever.co/v0/postings/fjordworks", body: LEVER_BOARD },
-  { match: "remotive.com/api/remote-jobs", body: REMOTIVE_FEED },
+  { match: "himalayas.app/jobs/api/search", body: HIMALAYAS_SEARCH },
+  { match: /api\.smartrecruiters\.com\/v1\/companies\/Havenwerk\/postings\?/, body: SMARTRECRUITERS_LIST },
+  { match: "api.smartrecruiters.com/v1/companies/Havenwerk/postings/744000000000001", body: SMARTRECRUITERS_DETAIL },
 ];

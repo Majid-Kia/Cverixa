@@ -22,6 +22,8 @@ const filters: ListingFilters = {
   requireSponsorship: false,
   excludeWorkAuthRequired: true,
   excludeNoSponsorship: true,
+  maxPostingAgeDays: 0,
+  englishOnly: true,
 };
 
 const job = (overrides: Partial<SourceJob> = {}): SourceJob => ({
@@ -234,7 +236,11 @@ describe("offline demo source", () => {
         throw new Error("the demo source must not make requests");
       },
     };
-    const { jobs } = await demoSource.fetchJobs({ keywords: [], countries: [], workArrangements: [] }, {}, { http });
+    const { jobs } = await demoSource.fetchJobs(
+      { keywords: [], countries: [], workArrangements: [], postedAfter: null, englishOnly: true },
+      {},
+      { http },
+    );
     expect(jobs.length).toBeGreaterThanOrEqual(4);
     expect(jobs.every((item) => item.url.startsWith("https://jobs.example.com/"))).toBe(true);
   });

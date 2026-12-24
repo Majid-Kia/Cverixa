@@ -44,7 +44,7 @@ function arrangement(
   return isRemote ? "remote" : "unknown";
 }
 
-/** Company boards confirmed to exist when this adapter was written. A starting point, edited in settings. */
+/** Company boards that existed and had openings when last checked (December 2026). A starting point, edited in settings. */
 const DEFAULT_BOARDS = boards(
   "lovable",
   "n8n",
@@ -62,6 +62,17 @@ const DEFAULT_BOARDS = boards(
   "linear",
   "supabase",
   "cohere",
+  "faculty",
+  "airwallex",
+  "snowflake",
+  "quantexa",
+  "helsing",
+  "thought-machine",
+  ["incident", "incident.io"],
+  "perplexity",
+  "wealthsimple",
+  "griffin",
+  "voodoo",
 );
 
 export const ashbySource: AutomaticSource<BoardsConfig> = {

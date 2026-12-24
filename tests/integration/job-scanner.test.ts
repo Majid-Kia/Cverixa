@@ -12,8 +12,8 @@ import {
   ARBEITNOW_PAGE,
   ASHBY_BOARD,
   GREENHOUSE_BOARD,
+  HIMALAYAS_SEARCH,
   mockFetch,
-  REMOTIVE_FEED,
 } from "../fixtures/job-sources";
 import { sampleProfile } from "../fixtures/profiles";
 import { startTestDatabase, type TestDatabase } from "../helpers/embedded-db";
@@ -50,6 +50,9 @@ const PREFERENCES = {
   preferRelocation: true,
   excludeWorkAuthRequired: true,
   excludeNoSponsorship: true,
+  // The fixtures carry fixed dates; the tests about posting age set a limit and a clock of their own.
+  maxPostingAgeDays: 0,
+  englishOnly: true,
   aiMatchingEnabled: true,
   maxAnalysesPerScan: 25,
   rubric: {
@@ -68,7 +71,7 @@ function sourceSettings() {
     { source: source("arbeitnow"), enabled: true, config: { visaSponsorshipOnly: true, maxPages: 1 } },
     { source: source("greenhouse"), enabled: true, config: { boards: [{ slug: "kanaal", name: "Kanaal" }] } },
     { source: source("ashby"), enabled: true, config: { boards: [{ slug: "nordlicht", name: "Nordlicht Software" }] } },
-    { source: source("remotive"), enabled: true, config: { category: "software-dev" } },
+    { source: source("himalayas"), enabled: true, config: { maxPages: 1 } },
   ];
 }
 
@@ -82,7 +85,7 @@ async function scan(
   routes = ALL_SOURCES_OK,
   trigger: "manual" | "scheduled" = "manual",
   sources = sourceSettings(),
-  options: { keepIntervals?: boolean } = {},
+  options: { keepIntervals?: boolean; now?: Date } = {},
 ) {
   if (!options.keepIntervals) {
     await m.prisma.jobScanSourceResult.updateMany({
@@ -92,7 +95,13 @@ async function scan(
   }
   const { fetchImpl, calls } = mockFetch(routes);
   const { scanId } = await m.scans.startScan(owner, trigger);
-  await m.scans.executeScan(scanId, { fetchImpl, sleep: noSleep, sources, aiRetryDelayMs: 0 });
+  await m.scans.executeScan(scanId, {
+    fetchImpl,
+    sleep: noSleep,
+    sources,
+    aiRetryDelayMs: 0,
+    ...(options.now ? { now: () => options.now! } : {}),
+  });
   return { scanId, calls, detail: await m.scans.getScanDetail(owner, scanId) };
 }
 
@@ -153,6 +162,9 @@ describe("job search preferences", () => {
     expect(view.countries).toEqual(expect.arrayContaining(["DE", "NL", "QA", "SG"]));
     expect(view.keywords).toContain("Senior Frontend Engineer");
     expect(view.requireSponsorship).toBe(false);
+    // Out of the box: nothing older than a month, and only jobs an English speaker can apply for.
+    expect(view.maxPostingAgeDays).toBe(30);
+    expect(view.englishOnly).toBe(true);
     const sources = await m.preferences.getSourceSettings(fresh.id);
     expect(sources.find((item) => item.source.id === "lever")?.enabled).toBe(false);
     expect(sources.find((item) => item.source.id === "arbeitnow")?.enabled).toBe(true);
@@ -165,6 +177,8 @@ describe("job search preferences", () => {
       keywords: ["React Engineer", "react engineer", "  Staff Frontend Engineer  "],
       workArrangements: ["remote"],
       requireSponsorship: true,
+      maxPostingAgeDays: 14,
+      englishOnly: false,
       maxAnalysesPerScan: 5,
       rubric: {
         weights: { mandatory: 50, skills: 20, preferred: 10, title: 10, seniority: 10 },
@@ -178,6 +192,8 @@ describe("job search preferences", () => {
       saved: true,
       workArrangements: ["remote"],
       requireSponsorship: true,
+      maxPostingAgeDays: 14,
+      englishOnly: false,
       maxAnalysesPerScan: 5,
       nextRunAt: null,
     });
@@ -193,6 +209,8 @@ describe("job search preferences", () => {
     await expect(save({ scheduleTime: "5am" })).rejects.toThrow(/24-hour time/);
     await expect(save({ scheduleTimezone: "Europe/Atlantis" })).rejects.toThrow(/Unknown time zone/);
     await expect(save({ maxAnalysesPerScan: 5000 })).rejects.toThrow();
+    await expect(save({ maxPostingAgeDays: 5000 })).rejects.toThrow();
+    await expect(save({ maxPostingAgeDays: -1 })).rejects.toThrow();
   });
 
   it("computes the next run in the chosen time zone and clears it when the schedule is turned off", async () => {
@@ -246,7 +264,7 @@ describe("manual scan (scenario 1)", () => {
     expect(detail.status).toBe("completed");
     expect(detail.trigger).toBe("manual");
     expect(detail.finishedAt).not.toBeNull();
-    expect(detail.sources).toEqual(["arbeitnow", "greenhouse", "ashby", "remotive"]);
+    expect(detail.sources).toEqual(["arbeitnow", "greenhouse", "ashby", "himalayas"]);
     expect(detail.countries).toEqual(["DE", "NL", "AT"]);
     expect(detail.discoveredCount).toBe(5);
     expect(detail.newCount).toBe(5);
@@ -259,7 +277,7 @@ describe("manual scan (scenario 1)", () => {
       ARBEITNOW_PAGE.data.length +
       GREENHOUSE_BOARD.jobs.length +
       (ASHBY_BOARD.jobs.length - 1) +
-      REMOTIVE_FEED.jobs.length;
+      HIMALAYAS_SEARCH.jobs.length;
     expect(detail.diagnostics.fetched).toBe(fetched);
     expect(detail.diagnostics.skipped).toMatchObject({ title: 1, other_country: 3, no_sponsorship: 1 });
   });
@@ -377,7 +395,7 @@ describe("manual scan (scenario 1)", () => {
     expect([...hosts].sort()).toEqual([
       "api.ashbyhq.com",
       "boards-api.greenhouse.io",
-      "remotive.com",
+      "himalayas.app",
       "www.arbeitnow.com",
     ]);
   });
@@ -417,15 +435,15 @@ describe("concurrency and rate limits", () => {
   });
 
   it("respects a source's minimum interval between scans", async () => {
-    // Remotive and Arbeitnow were read by the first scan moments ago.
+    // Himalayas and Arbeitnow were read by the first scan moments ago.
     const { detail, calls } = await scan(ownerId, ALL_SOURCES_OK, "manual", sourceSettings(), { keepIntervals: true });
-    const remotive = detail.sourceResults.find((result) => result.sourceId === "remotive");
-    expect(remotive?.status).toBe("skipped");
-    expect(remotive?.error).toMatch(/Read less than 6 hours ago/);
+    const himalayas = detail.sourceResults.find((result) => result.sourceId === "himalayas");
+    expect(himalayas?.status).toBe("skipped");
+    expect(himalayas?.error).toMatch(/Read less than 60 minutes ago/);
     expect(detail.sourceResults.find((result) => result.sourceId === "arbeitnow")?.error).toMatch(
       /Read less than 30 minutes ago/,
     );
-    expect(calls.some((call) => /remotive.com|arbeitnow.com/.test(call.url))).toBe(false);
+    expect(calls.some((call) => /himalayas.app|arbeitnow.com/.test(call.url))).toBe(false);
     // Sources without a stated limit are read again; a skipped source is not a failure.
     expect(detail.sourceResults.find((result) => result.sourceId === "greenhouse")?.status).toBe("completed");
     expect(detail.status).toBe("completed");
@@ -515,10 +533,15 @@ describe("source failures (scenario 8)", () => {
     expect(greenhouse?.requestCount).toBe(3);
     expect(
       detail.sourceResults.filter((result) => result.status === "completed").map((result) => result.sourceId),
-    ).toEqual(["arbeitnow", "ashby", "remotive"]);
+    ).toEqual(["arbeitnow", "ashby", "himalayas"]);
     expect(detail.newCount).toBe(4);
     const { listings } = await m.listings.listListings(fresh, { status: "all" });
-    expect(listings.map((listing) => listing.sourceId).sort()).toEqual(["arbeitnow", "arbeitnow", "ashby", "remotive"]);
+    expect(listings.map((listing) => listing.sourceId).sort()).toEqual([
+      "arbeitnow",
+      "arbeitnow",
+      "ashby",
+      "himalayas",
+    ]);
     expect(listings.every((listing) => listing.matchScore !== null)).toBe(true);
   });
 
@@ -536,7 +559,7 @@ describe("source failures (scenario 8)", () => {
     const fresh = await setUpOwner("scanner-allfail@example.com");
     await scan(fresh);
     const before = await m.prisma.jobListing.count({ where: { ownerId: fresh } });
-    // Remotive is skipped (read recently); every source that ran failed.
+    // Himalayas is skipped (read recently); every source that ran failed.
     const { detail } = await scan(fresh, [{ match: /.*/, status: 500, body: "down" }]);
     expect(detail.status).toBe("failed");
     expect(detail.newCount).toBe(0);
@@ -973,7 +996,7 @@ describe("scan history", () => {
       expect(run.id).toMatch(/^c[a-z0-9]+$/);
       expect(run.trigger).toBe("manual");
       expect(run.finishedAt).not.toBeNull();
-      expect(run.sources).toEqual(["arbeitnow", "greenhouse", "ashby", "remotive"]);
+      expect(run.sources).toEqual(["arbeitnow", "greenhouse", "ashby", "himalayas"]);
       expect(run.countries).toEqual(["DE", "NL", "AT"]);
     }
     const partial = history.find((run) => run.status === "partial");
@@ -983,7 +1006,7 @@ describe("scan history", () => {
       "arbeitnow",
       "greenhouse",
       "ashby",
-      "remotive",
+      "himalayas",
     ]);
     expect(detail.sourceResults[0].durationMs).toBeGreaterThanOrEqual(0);
     const state = await m.scans.getScanState(ownerId);
@@ -1030,6 +1053,197 @@ describe("ordering of listings found by the same scan", () => {
     await scan(ownerId);
     const after = await byTitle(ownerId, "Staff Frontend Engineer");
     expect(after.discoveredAt.getTime()).toBe(before.discoveredAt.getTime());
+  });
+});
+
+describe("fresh postings for English speakers", () => {
+  const DUTCH_POSTING =
+    "<p>Wij zoeken een Frontend Engineer voor ons productteam in Utrecht. Je werkt samen met ontwerpers en backend engineers aan de tools die onze klanten elke dag gebruiken. Je hebt minimaal vijf jaar ervaring met React en TypeScript en je vindt toegankelijkheid en performance belangrijk. Wij bieden een marktconform salaris, een goede pensioenregeling en de mogelijkheid om gedeeltelijk thuis te werken.</p>";
+  const ENGLISH_POSTING =
+    "<p>We are looking for a Frontend Engineer to join our product team in Berlin. You will work with designers and backend engineers to build the tools that our customers use every day. You have at least five years of experience with React and TypeScript, and you care about accessibility and performance.</p>";
+  const greenhouseJob = (id: number, title: string, location: string, content: string) => ({
+    id,
+    title,
+    absolute_url: `https://job-boards.greenhouse.io/kanaal/jobs/${id}`,
+    company_name: "Kanaal",
+    location: { name: location },
+    offices: [],
+    content,
+    first_published: "2026-11-21T09:00:00-05:00",
+    updated_at: "2026-11-21T09:00:00-05:00",
+  });
+  const board = (jobs: unknown[]) => [{ match: "boards-api.greenhouse.io/v1/boards/kanaal/jobs", body: { jobs } }];
+  /** Staff Frontend Engineer (18 Nov, Amsterdam), Senior Frontend Engineer (10 Nov, Vienna), one job in New York. */
+  const FULL_BOARD = board(GREENHOUSE_BOARD.jobs);
+  /** The same board with a posting in Dutch, one that requires German and one that only welcomes it. */
+  const LANGUAGE_BOARD = board([
+    ...GREENHOUSE_BOARD.jobs,
+    greenhouseJob(7004, "Medior Frontend Engineer", "Utrecht, Netherlands", DUTCH_POSTING),
+    greenhouseJob(
+      7005,
+      "Lead Frontend Engineer",
+      "Berlin, Germany",
+      `${ENGLISH_POSTING}<p>Fluent German is required.</p>`,
+    ),
+    greenhouseJob(7006, "Principal Frontend Engineer", "Berlin, Germany", `${ENGLISH_POSTING}<p>German is a plus.</p>`),
+  ]);
+  const NOW = new Date("2026-11-25T12:00:00Z");
+  const OWN_PREFERENCES = { ...PREFERENCES, excludeNoSponsorship: false, excludeWorkAuthRequired: false };
+  let owner: string;
+
+  const onlyGreenhouse = () => sourceSettings().filter((setting) => setting.source.id === "greenhouse");
+  const scanBoard = (routes: ReturnType<typeof board>, now = NOW) =>
+    scan(owner, routes, "manual", onlyGreenhouse(), { now });
+  const titles = async (view?: { maxAgeDays: number; englishOnly: boolean; now?: Date }) =>
+    (await m.listings.listListings(owner, { sort: "posted", view })).listings.map((listing) => listing.title);
+  const save = (patch: Record<string, unknown>) =>
+    m.preferences.saveJobSearchPreferences(owner, { ...OWN_PREFERENCES, ...patch });
+
+  beforeAll(async () => {
+    owner = await setUpOwner("scanner-fresh-english@example.com");
+    await save({});
+  });
+
+  it("leaves out postings published longer ago than the owner's limit", async () => {
+    await save({ maxPostingAgeDays: 7 });
+    const { detail } = await scanBoard(FULL_BOARD);
+    // Seven days before 25 November: only the posting of 18 November, 14:00 UTC, is recent enough.
+    expect(detail.discoveredCount).toBe(1);
+    expect(detail.diagnostics.skipped).toMatchObject({ too_old: 2 });
+    expect(await titles()).toEqual(["Staff Frontend Engineer"]);
+  });
+
+  it("hides listings that have grown too old from the default view, except the ones the owner pursues", async () => {
+    await save({ maxPostingAgeDays: 0 });
+    await scanBoard(FULL_BOARD);
+    expect(await titles()).toEqual(["Staff Frontend Engineer", "Senior Frontend Engineer"]);
+    const week = { maxAgeDays: 7, englishOnly: true, now: NOW };
+    expect(await titles(week)).toEqual(["Staff Frontend Engineer"]);
+    const summary = (view = week) =>
+      m.listings.getScannerSummary(owner, { lastScanId: null, highRelevanceThreshold: 70, view });
+    expect(await summary()).toMatchObject({ total: 2, hidden: 1 });
+    // Nothing is deleted: the listing is still there when everything is asked for.
+    expect((await m.listings.listListings(owner, { status: "all", view: week })).total).toBe(2);
+
+    const old = await byTitle(owner, "Senior Frontend Engineer");
+    await m.listings.setListingStatus(owner, old.id, "applied");
+    expect(await titles(week)).toEqual(["Staff Frontend Engineer", "Senior Frontend Engineer"]);
+    expect((await summary()).hidden).toBe(0);
+    await m.listings.setListingStatus(owner, old.id, "new");
+    // A month later both are past a 30-day limit.
+    expect(await titles({ maxAgeDays: 30, englishOnly: true, now: new Date("2026-12-25T12:00:00Z") })).toEqual([]);
+  });
+
+  it("marks a listing closed when its company's board no longer lists it, and reopens it when it returns", async () => {
+    const staff = await byTitle(owner, "Staff Frontend Engineer");
+    const senior = await byTitle(owner, "Senior Frontend Engineer");
+    expect(staff.closedAt).toBeNull();
+
+    const without = await scanBoard(board(GREENHOUSE_BOARD.jobs.filter((item) => item.id !== 7001)));
+    expect(without.detail.diagnostics.closed).toBe(1);
+    const closed = await m.listings.getListing(owner, staff.id);
+    expect(closed.closedAt).not.toBeNull();
+    expect(closed.events.map((event) => event.type)).toContain("closed");
+    expect((await m.listings.getListing(owner, senior.id)).closedAt).toBeNull();
+    // Closed listings leave the default view and stay in the full list.
+    const view = { maxAgeDays: 0, englishOnly: true, now: NOW };
+    expect(await titles(view)).toEqual(["Senior Frontend Engineer"]);
+    expect((await m.listings.listListings(owner, { status: "all", view })).total).toBe(2);
+
+    const back = await scanBoard(FULL_BOARD);
+    expect(back.detail.diagnostics.closed).toBe(0);
+    const reopened = await m.listings.getListing(owner, staff.id);
+    expect(reopened.closedAt).toBeNull();
+    expect(reopened.events.map((event) => event.type)).toContain("reopened");
+    expect(await titles(view)).toEqual(["Staff Frontend Engineer", "Senior Frontend Engineer"]);
+  });
+
+  it("closes nothing when a board could not be read, came back empty, or is filtered more strictly", async () => {
+    const openCount = () => m.prisma.jobListing.count({ where: { ownerId: owner, closedAt: null } });
+    await scanBoard([{ match: "boards-api.greenhouse.io/v1/boards/kanaal/jobs", status: 500, body: "error" }] as never);
+    expect(await openCount()).toBe(2);
+    // An empty answer is more likely a fault at the source than a company that closed every position.
+    await scanBoard(board([]));
+    expect(await openCount()).toBe(2);
+    // Still on the board but now older than the limit: left out of the scan, not closed.
+    await save({ maxPostingAgeDays: 7 });
+    const strict = await scanBoard(FULL_BOARD);
+    expect(strict.detail.diagnostics.closed).toBe(0);
+    expect(await openCount()).toBe(2);
+    await save({ maxPostingAgeDays: 0 });
+  });
+
+  it("leaves out postings that are not in English or that require another language", async () => {
+    const { detail } = await scanBoard(LANGUAGE_BOARD);
+    expect(detail.diagnostics.skipped).toMatchObject({ not_english: 1, language_required: 1 });
+    expect(detail.newCount).toBe(1);
+    const kept = await byTitle(owner, "Principal Frontend Engineer");
+    expect(kept).toMatchObject({ language: "en", languageRequirement: null });
+    expect(await titles()).not.toContain("Medior Frontend Engineer");
+
+    // With the filter off they are saved with what was read, and the default view can still hide them.
+    await save({ englishOnly: false });
+    const all = await scanBoard(LANGUAGE_BOARD);
+    expect(all.detail.newCount).toBe(2);
+    expect(await byTitle(owner, "Medior Frontend Engineer")).toMatchObject({
+      language: "nl",
+      languageRequirement: null,
+    });
+    expect(await byTitle(owner, "Lead Frontend Engineer")).toMatchObject({
+      language: "en",
+      languageRequirement: "German",
+    });
+    const english = await titles({ maxAgeDays: 0, englishOnly: true, now: NOW });
+    expect(english).toContain("Principal Frontend Engineer");
+    expect(english).not.toContain("Medior Frontend Engineer");
+    expect(english).not.toContain("Lead Frontend Engineer");
+    expect(await titles({ maxAgeDays: 0, englishOnly: false, now: NOW })).toHaveLength(5);
+    await save({ englishOnly: true });
+  });
+
+  it("does not spend AI analyses on listings the default view hides", async () => {
+    const hidden = { ownerId: owner, title: { in: ["Medior Frontend Engineer", "Lead Frontend Engineer"] } };
+    const analysed = () => m.prisma.jobMatchAnalysis.count({ where: { listing: hidden } });
+    // Both were analysed while the owner accepted any language.
+    expect(await analysed()).toBe(2);
+    await m.prisma.jobMatchAnalysis.deleteMany({ where: { listing: hidden } });
+    // English only again: a scan analyses listings that are still waiting, but not these two.
+    const { detail } = await scanBoard(LANGUAGE_BOARD);
+    expect(detail.analyzedCount).toBe(0);
+    expect(detail.diagnostics.closed).toBe(0);
+    expect(await analysed()).toBe(0);
+  });
+
+  it("reads the language of listings saved before languages were recorded", async () => {
+    await m.prisma.jobListing.updateMany({
+      where: { ownerId: owner },
+      data: { language: null, languageRequirement: null },
+    });
+    // Until they are read, such listings are shown.
+    expect(await titles({ maxAgeDays: 0, englishOnly: true, now: NOW })).toContain("Medior Frontend Engineer");
+    expect(await m.listings.classifyUncheckedListings(owner)).toBe(5);
+    expect(await m.listings.classifyUncheckedListings(owner)).toBe(0);
+    expect(await byTitle(owner, "Medior Frontend Engineer")).toMatchObject({ language: "nl" });
+    expect(await byTitle(owner, "Lead Frontend Engineer")).toMatchObject({ languageRequirement: "German" });
+    expect(await titles({ maxAgeDays: 0, englishOnly: true, now: NOW })).not.toContain("Medior Frontend Engineer");
+  });
+
+  it("always shows a posting the owner imported by hand, whatever its language", async () => {
+    const result = await m.listings.importJobPosting(owner, {
+      url: "https://www.linkedin.com/jobs/view/4000000001",
+      title: "Frontend Engineer",
+      company: "Dijkhuis BV",
+      location: "Utrecht, Netherlands",
+      description: DUTCH_POSTING.replace(/<\/?p>/g, ""),
+    });
+    const detail = await m.listings.getListing(owner, result.listingId);
+    expect(detail.language).toBe("nl");
+    const shown = await m.listings.listListings(owner, { view: { maxAgeDays: 7, englishOnly: true, now: NOW } });
+    expect(shown.listings.map((listing) => listing.id)).toContain(result.listingId);
+  });
+
+  it("removes the test owner", async () => {
+    await m.prisma.user.delete({ where: { id: owner } });
   });
 });
 

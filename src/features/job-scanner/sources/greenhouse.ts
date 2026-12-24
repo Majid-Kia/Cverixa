@@ -18,6 +18,7 @@ const responseSchema = z.object({
       location: z.object({ name: z.string().nullish() }).nullish(),
       offices: z.array(z.object({ name: z.string().nullish(), location: z.string().nullish() })).nullish(),
       content: z.string().nullish(),
+      language: z.string().nullish(),
       first_published: z.string().nullish(),
       updated_at: z.string().nullish(),
     }),
@@ -30,7 +31,7 @@ function parseDate(value: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** Company boards confirmed to exist when this adapter was written. A starting point, edited in settings. */
+/** Company boards that existed and had openings when last checked (December 2026). A starting point, edited in settings. */
 const DEFAULT_BOARDS = boards(
   "adyen",
   ["sumup", "SumUp"],
@@ -54,6 +55,14 @@ const DEFAULT_BOARDS = boards(
   ["gitlab", "GitLab"],
   ["datacamp", "DataCamp"],
   "algolia",
+  "okta",
+  "affirm",
+  "databricks",
+  "twilio",
+  "proton",
+  "faire",
+  "cognite",
+  "coinbase",
 );
 
 export const greenhouseSource: AutomaticSource<BoardsConfig> = {
@@ -84,6 +93,7 @@ export const greenhouseSource: AutomaticSource<BoardsConfig> = {
         location: job.location?.name ?? "",
         countryHints: (job.offices ?? []).flatMap((office) => [office.location ?? "", office.name ?? ""]),
         descriptionHtml: job.content ?? "",
+        language: job.language ?? null,
         postedAt: parseDate(job.first_published) ?? parseDate(job.updated_at),
       }));
     });

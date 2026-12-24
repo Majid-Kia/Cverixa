@@ -79,7 +79,7 @@ The Job Scanner's daily scan runs on the server. Its schedule is stored in the d
 - **Always-on server** (Docker, a VM): nothing to set up. The server checks once a minute whether a scan is due.
 - **Host that sleeps when idle** (Render free tier): set `CRON_SECRET` and have an external scheduler call `POST /api/cron/job-scan` with `Authorization: Bearer <CRON_SECRET>` every 10 to 15 minutes. `.github/workflows/job-scan-cron.yml` does this; add the repository secret `CRON_SECRET` and the repository variable `APP_URL`. The call also wakes the service.
 
-A run missed by up to 12 hours is made up once; an older one is skipped and shown in the scan history. The job sources need no credentials. Outbound https access to `www.arbeitnow.com`, `boards-api.greenhouse.io`, `api.ashbyhq.com`, `remotive.com` and, if enabled, `api.lever.co` / `api.eu.lever.co` is required.
+A run missed by up to 12 hours is made up once; an older one is skipped and shown in the scan history. The job sources need no credentials. Outbound https access to `www.arbeitnow.com`, `boards-api.greenhouse.io`, `api.ashbyhq.com`, `api.smartrecruiters.com`, `himalayas.app` and, if enabled, `api.lever.co` / `api.eu.lever.co` is required.
 
 ## Backup and restore
 

@@ -8,6 +8,7 @@ import {
   type ScanStatus,
   type SponsorshipStatus,
 } from "@/features/job-scanner/constants";
+import { isEnglishOrUndetermined, languageName } from "@/features/job-scanner/language";
 import { cn } from "@/lib/utils";
 
 const SPONSORSHIP_TONES: Record<SponsorshipStatus, "success" | "info" | "neutral" | "danger"> = {
@@ -22,6 +23,32 @@ export function SponsorshipBadge({ status }: { status: SponsorshipStatus }) {
     <span title={SPONSORSHIP_DESCRIPTIONS[status]}>
       <Badge tone={SPONSORSHIP_TONES[status]}>{SPONSORSHIP_LABELS[status]}</Badge>
     </span>
+  );
+}
+
+/** What keeps a listing out of the default view: it was taken down, or it is not for English speakers. */
+export function ListingFlags({
+  closedAt,
+  language,
+  languageRequirement,
+}: {
+  closedAt: Date | null;
+  language: string | null;
+  languageRequirement: string | null;
+}) {
+  const name = languageName(language);
+  return (
+    <>
+      {closedAt ? (
+        <span title="The source no longer lists this posting. The position was probably filled or withdrawn.">
+          <Badge tone="danger">No longer listed</Badge>
+        </span>
+      ) : null}
+      {isEnglishOrUndetermined(language) ? null : (
+        <Badge tone="warning">{name ? `Posting in ${name}` : "Posting not in English"}</Badge>
+      )}
+      {languageRequirement ? <Badge tone="warning">Requires {languageRequirement}</Badge> : null}
+    </>
   );
 }
 

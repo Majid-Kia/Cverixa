@@ -231,6 +231,37 @@ export function matchKeywords(title: string, keywords: string[]): string[] {
   return keywords.filter((keyword) => !isExclusion(keyword) && contains(keyword));
 }
 
+/**
+ * The owner's titles reduced to the ones worth sending to a source's search. A title whose words
+ * all appear in another title finds everything that title finds ("Frontend Engineer" also returns
+ * "Senior Frontend Engineer" and "Staff Frontend Developer"), so only the broader one is searched.
+ * Exclusions are not search terms. Punctuation is dropped: "Software Engineer (Frontend)".
+ */
+export function searchTerms(keywords: string[]): string[] {
+  const titles = keywords
+    .filter((keyword) => !isExclusion(keyword))
+    .map((keyword) => ({ keyword, tokens: new Set(titleTokens(keyword)) }))
+    .filter((title) => title.tokens.size > 0);
+  const covers = (broad: Set<string>, narrow: Set<string>) => [...broad].every((token) => narrow.has(token));
+  return titles
+    .filter(
+      (title, index) =>
+        !titles.some(
+          (other, otherIndex) =>
+            otherIndex !== index &&
+            covers(other.tokens, title.tokens) &&
+            // Two titles with the same words: the first one stands for both.
+            (other.tokens.size < title.tokens.size || otherIndex < index),
+        ),
+    )
+    .map((title) =>
+      title.keyword
+        .replace(/[^\p{L}\p{N}+#.-]+/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    );
+}
+
 /** Whether a keyword line is an exclusion ("-React Native") instead of a title to look for. */
 export function isExclusion(keyword: string): boolean {
   return keyword.trim().startsWith("-");

@@ -21,7 +21,7 @@ export interface SourceCardData {
   boardHint: string;
   visaSponsorshipOnly: boolean | null;
   maxPages: number | null;
-  category: string | null;
+  pagesHint: string;
 }
 
 export function SourceSettingsCard({ source }: { source: SourceCardData }) {
@@ -80,7 +80,7 @@ export function SourceSettingsCard({ source }: { source: SourceCardData }) {
           <Field
             label="Pages to read per scan"
             htmlFor={`${source.id}-pages`}
-            hint="About 300 postings per page, newest first."
+            hint={source.pagesHint}
             className="max-w-xs"
           >
             <Input
@@ -91,11 +91,6 @@ export function SourceSettingsCard({ source }: { source: SourceCardData }) {
               max={5}
               defaultValue={source.maxPages}
             />
-          </Field>
-        ) : null}
-        {source.category !== null ? (
-          <Field label="Category" htmlFor={`${source.id}-category`} className="max-w-xs">
-            <Input id={`${source.id}-category`} name="category" defaultValue={source.category} maxLength={40} />
           </Field>
         ) : null}
         {state.error ? <Alert tone="danger">{state.error}</Alert> : null}

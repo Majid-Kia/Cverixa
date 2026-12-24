@@ -160,4 +160,12 @@ export const SCAN_LIMITS = {
   scheduleCatchUpMs: 12 * 60 * 60 * 1000,
   /** Longest description stored for a listing. */
   maxDescriptionLength: 30_000,
+  /** Ceiling of the "published within" preference, in days. */
+  maxPostingAgeCeilingDays: 365,
 } as const;
+
+/** Choices offered for how recently a posting must have been published. 0 means no limit. */
+export const POSTING_AGE_CHOICES = [7, 14, 30, 60, 90, 0] as const;
+
+/** Statuses the owner sets on a listing they are pursuing. Such a listing is never hidden. */
+export const TRACKED_STATUSES = ["saved", "applied", "interviewing", "offer"] as const;

@@ -9,13 +9,15 @@ import {
   LISTING_STATUSES,
   SPONSORSHIP_RANK,
   SPONSORSHIP_STATUSES,
+  TRACKED_STATUSES,
   type ListingArrangement,
   type ListingStatus,
   type RelocationStatus,
   type SponsorshipStatus,
 } from "./constants";
 import { resolveLocation } from "./countries";
-import { inferArrangement, type Candidate } from "./pipeline";
+import { readLanguage, UNKNOWN_LANGUAGE } from "./language";
+import { inferArrangement, postingCutoff, type Candidate } from "./pipeline";
 import {
   evidenceSchema,
   importJobSchema,
@@ -45,6 +47,12 @@ export interface ListingView {
   postedAt: Date | null;
   discoveredAt: Date;
   lastSeenAt: Date;
+  /** When the source stopped listing the posting; null while it is open or cannot be told. */
+  closedAt: Date | null;
+  /** ISO 639-1 code, "other", "unknown", or null when not checked yet. */
+  language: string | null;
+  /** Languages other than English the posting requires, or null. */
+  languageRequirement: string | null;
   sponsorshipStatus: SponsorshipStatus;
   sponsorshipEvidence: Evidence[];
   relocationStatus: RelocationStatus;
@@ -90,6 +98,9 @@ function toView(row: ListingRow): ListingView {
     postedAt: row.postedAt,
     discoveredAt: row.discoveredAt,
     lastSeenAt: row.lastSeenAt,
+    closedAt: row.closedAt,
+    language: row.language,
+    languageRequirement: row.languageRequirement,
     sponsorshipStatus: oneOf(SPONSORSHIP_STATUSES, row.sponsorshipStatus, "unknown"),
     sponsorshipEvidence: evidenceList(row.sponsorshipEvidence),
     relocationStatus: oneOf(["offered", "not_offered", "unknown"] as const, row.relocationStatus, "unknown"),
@@ -183,6 +194,8 @@ export async function saveCandidate(
         description: candidate.description,
         descriptionHash: candidate.descriptionHash,
         postedAt: candidate.postedAt,
+        language: candidate.language,
+        languageRequirement: candidate.languageRequirement,
         discoveredAt: discoveredAt ?? now,
         firstScanId: scanId,
         lastScanId: scanId,
@@ -193,6 +206,13 @@ export async function saveCandidate(
     return { listingId: created.id, outcome: "new", contentChanged: true };
   }
 
+  // Seen again after its source had stopped listing it: the posting is open again.
+  const reopened: Prisma.JobListingUpdateInput = existing.closedAt
+    ? {
+        closedAt: null,
+        events: { create: { ownerId, type: "reopened", detail: "The posting is listed at the source again." } },
+      }
+    : {};
   const sameSource = existing.sourceId === candidate.sourceId;
   if (!sameSource) {
     // The same job on another source: remember where else it was seen, keep the first record.
@@ -205,7 +225,13 @@ export async function saveCandidate(
       : [...known, { sourceId: candidate.sourceId, url: candidate.url }].slice(0, 10);
     await prisma.jobListing.update({
       where: { id: existing.id },
-      data: { lastSeenAt: now, lastScanId: scanId, seenCount: { increment: 1 }, alsoSeenOn: toJson(alsoSeenOn) },
+      data: {
+        lastSeenAt: now,
+        lastScanId: scanId,
+        seenCount: { increment: 1 },
+        alsoSeenOn: toJson(alsoSeenOn),
+        ...reopened,
+      },
     });
     return { listingId: existing.id, outcome: "duplicate", contentChanged: false };
   }
@@ -226,7 +252,10 @@ export async function saveCandidate(
       city: candidate.city,
       workArrangement: candidate.workArrangement,
       postedAt: candidate.postedAt ?? existing.postedAt,
+      language: candidate.language,
+      languageRequirement: candidate.languageRequirement,
       dedupeKey: candidate.dedupeKey,
+      ...reopened,
       ...(contentChanged
         ? {
             description: candidate.description,
@@ -234,7 +263,12 @@ export async function saveCandidate(
             matchScore: null,
             ...visaColumns(candidate.visa),
             events: {
-              create: { ownerId, type: "content_updated", detail: "The posting text changed at the source." },
+              create: [
+                { ownerId, type: "content_updated", detail: "The posting text changed at the source." },
+                ...(existing.closedAt
+                  ? [{ ownerId, type: "reopened", detail: "The posting is listed at the source again." }]
+                  : []),
+              ],
             },
           }
         : {}),
@@ -245,6 +279,40 @@ export async function saveCandidate(
 
 export type ListingSort = "priority" | "score" | "posted" | "discovered";
 
+/** What the default view of the listings leaves out, from the owner's preferences. */
+export interface ListingViewOptions {
+  /** Hide listings published longer ago than this many days; 0 shows any age. */
+  maxAgeDays: number;
+  /** Hide listings that are not written in English or that require another language. */
+  englishOnly: boolean;
+  now?: Date;
+}
+
+/**
+ * The listings worth the owner's attention now: not dismissed or rejected, still listed at the
+ * source, published recently enough and readable by an English speaker. A listing the owner is
+ * pursuing (saved, applied, interviewing, offer) or imported by hand is always included, whatever
+ * its age or language: hiding it would hide the owner's own work.
+ */
+export function currentListingsWhere(ownerId: string, view: ListingViewOptions): Prisma.JobListingWhereInput {
+  const cutoff = postingCutoff(view.maxAgeDays, view.now ?? new Date());
+  const current: Prisma.JobListingWhereInput[] = [{ closedAt: null }];
+  if (cutoff) {
+    // A posting without a publication date is judged by when it was first found.
+    current.push({ OR: [{ postedAt: { gte: cutoff } }, { postedAt: null, discoveredAt: { gte: cutoff } }] });
+  }
+  if (view.englishOnly) {
+    // A listing whose language has not been read yet, or could not be told, is shown.
+    current.push({ OR: [{ language: null }, { language: { in: ["en", UNKNOWN_LANGUAGE] } }] });
+    current.push({ languageRequirement: null });
+  }
+  return {
+    ownerId,
+    status: { notIn: ["dismissed", "rejected"] },
+    OR: [{ status: { in: [...TRACKED_STATUSES] } }, { ingestion: "manual" }, { AND: current }],
+  };
+}
+
 export interface ListingFilterInput {
   country?: string;
   title?: string;
@@ -252,8 +320,12 @@ export interface ListingFilterInput {
   source?: string;
   arrangement?: string;
   minScore?: number;
-  /** A tracking status, "active" (everything except dismissed and rejected) or "all". */
+  /**
+   * A tracking status, "all", or "active": everything except dismissed and rejected listings and,
+   * when `view` is given, except listings that are closed, too old or not for English speakers.
+   */
   status?: string;
+  view?: ListingViewOptions;
   sort?: ListingSort;
   limit?: number;
 }
@@ -275,7 +347,10 @@ export async function listListings(
   if (filters.minScore && filters.minScore > 0) where.matchScore = { gte: filters.minScore };
   const status = filters.status ?? "active";
   if ((LISTING_STATUSES as readonly string[]).includes(status)) where.status = status;
-  else if (status !== "all") where.status = { notIn: ["dismissed", "rejected"] };
+  else if (status !== "all") {
+    if (filters.view) where.AND = [currentListingsWhere(ownerId, filters.view)];
+    else where.status = { notIn: ["dismissed", "rejected"] };
+  }
 
   // Listings that are level on the chosen order are shown newest posting first. The id makes the
   // order total, so listings that are level on everything keep their place between page loads.
@@ -402,6 +477,7 @@ export async function importJobPosting(
   const description = cleanText(parsed.data.description);
   const resolution = resolveLocation(parsed.data.location);
   const visa = classifyVisaSupport(description, { sourceUrl: url });
+  const language = readLanguage({ title: parsed.data.title, description });
   const candidate: Candidate = {
     sourceId,
     externalId,
@@ -416,6 +492,8 @@ export async function importJobPosting(
     description,
     descriptionHash: descriptionHash(description),
     postedAt: null,
+    language: language.language,
+    languageRequirement: language.requirement,
     dedupeKey: buildDedupeKey({
       company: parsed.data.company,
       title: parsed.data.title,
@@ -487,8 +565,33 @@ export async function prepareTailoring(ownerId: string, listingId: string): Prom
   return { jobDescriptionId: job.id };
 }
 
+/**
+ * Read the language of listings that were saved before languages were recorded. Works from the
+ * stored text: no network and no AI. Bounded, so it can run when the Job Scanner page is opened.
+ */
+export async function classifyUncheckedListings(ownerId: string, limit = 400): Promise<number> {
+  const rows = await prisma.jobListing.findMany({
+    where: { ownerId, language: null },
+    select: { id: true, title: true, description: true },
+    take: limit,
+  });
+  if (rows.length === 0) return 0;
+  await prisma.$transaction(
+    rows.map((row) => {
+      const reading = readLanguage({ title: row.title, description: row.description });
+      return prisma.jobListing.update({
+        where: { id: row.id },
+        data: { language: reading.language, languageRequirement: reading.requirement },
+      });
+    }),
+  );
+  return rows.length;
+}
+
 export interface ScannerSummary {
   total: number;
+  /** Listings left out of the default view because they are closed, too old or not for English speakers. */
+  hidden: number;
   newSinceLastScan: number;
   confirmed: number;
   possible: number;
@@ -501,27 +604,40 @@ export interface ScannerSummary {
 /** Counts for the dashboard. Dismissed and rejected listings are left out of the headline numbers. */
 export async function getScannerSummary(
   ownerId: string,
-  options: { lastScanId: string | null; highRelevanceThreshold: number },
+  options: { lastScanId: string | null; highRelevanceThreshold: number; view?: ListingViewOptions },
 ): Promise<ScannerSummary> {
-  const active: Prisma.JobListingWhereInput = { ownerId, status: { notIn: ["dismissed", "rejected"] } };
-  const [total, newSinceLastScan, confirmed, possible, highRelevance, statuses, countries, sources] = await Promise.all(
-    [
-      prisma.jobListing.count({ where: { ownerId } }),
-      options.lastScanId ? prisma.jobListing.count({ where: { ownerId, firstScanId: options.lastScanId } }) : 0,
-      prisma.jobListing.count({ where: { ...active, sponsorshipStatus: "confirmed" } }),
-      prisma.jobListing.count({ where: { ...active, sponsorshipStatus: "possible" } }),
-      prisma.jobListing.count({ where: { ...active, matchScore: { gte: options.highRelevanceThreshold } } }),
-      prisma.jobListing.groupBy({ by: ["status"], where: { ownerId }, _count: { _all: true } }),
-      prisma.jobListing.findMany({
-        where: { ownerId, countryCode: { not: null } },
-        distinct: ["countryCode"],
-        select: { countryCode: true },
-      }),
-      prisma.jobListing.findMany({ where: { ownerId }, distinct: ["sourceId"], select: { sourceId: true } }),
-    ],
-  );
+  const notDismissed: Prisma.JobListingWhereInput = { ownerId, status: { notIn: ["dismissed", "rejected"] } };
+  const active = options.view ? currentListingsWhere(ownerId, options.view) : notDismissed;
+  const [
+    total,
+    undismissed,
+    current,
+    newSinceLastScan,
+    confirmed,
+    possible,
+    highRelevance,
+    statuses,
+    countries,
+    sources,
+  ] = await Promise.all([
+    prisma.jobListing.count({ where: { ownerId } }),
+    prisma.jobListing.count({ where: notDismissed }),
+    prisma.jobListing.count({ where: active }),
+    options.lastScanId ? prisma.jobListing.count({ where: { ownerId, firstScanId: options.lastScanId } }) : 0,
+    prisma.jobListing.count({ where: { ...active, sponsorshipStatus: "confirmed" } }),
+    prisma.jobListing.count({ where: { ...active, sponsorshipStatus: "possible" } }),
+    prisma.jobListing.count({ where: { ...active, matchScore: { gte: options.highRelevanceThreshold } } }),
+    prisma.jobListing.groupBy({ by: ["status"], where: { ownerId }, _count: { _all: true } }),
+    prisma.jobListing.findMany({
+      where: { ownerId, countryCode: { not: null } },
+      distinct: ["countryCode"],
+      select: { countryCode: true },
+    }),
+    prisma.jobListing.findMany({ where: { ownerId }, distinct: ["sourceId"], select: { sourceId: true } }),
+  ]);
   return {
     total,
+    hidden: undismissed - current,
     newSinceLastScan,
     confirmed,
     possible,
