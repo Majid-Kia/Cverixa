@@ -222,6 +222,9 @@ describe("generation, review and history (FR-004, FR-005, FR-006, FR-010)", () =
     const list = await s.history.listResumes(ownerId);
     expect(list.length).toBeGreaterThanOrEqual(3);
     expect(list.find((item) => item.id === resumeId)?.jobTitle).toBe("Senior Frontend Engineer");
+    // The total counts every resume, not only the page that is listed.
+    expect(await s.history.countResumes(ownerId)).toBe(list.length);
+    expect((await s.history.listResumes(ownerId, 1)).length).toBe(1);
 
     await s.history.deleteResume(ownerId, copy.resumeId);
     await expect(s.history.getResume(ownerId, copy.resumeId)).rejects.toThrow(/not found/i);
@@ -232,6 +235,7 @@ describe("generation, review and history (FR-004, FR-005, FR-006, FR-010)", () =
     await expect(s.history.getResume(other.id, resumeId)).rejects.toThrow(/not found/i);
     await expect(s.jobs.getJobDescription(other.id, jobId)).rejects.toThrow(/not found/i);
     expect((await s.history.listResumes(other.id)).length).toBe(0);
+    expect(await s.history.countResumes(other.id)).toBe(0);
   });
 });
 

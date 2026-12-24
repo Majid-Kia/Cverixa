@@ -108,6 +108,11 @@ export async function listResumes(ownerId: string, limit = 50): Promise<ResumeSu
   });
 }
 
+/** Every resume the owner has in their history, including those past the page that `listResumes` returns. */
+export function countResumes(ownerId: string): Promise<number> {
+  return prisma.resume.count({ where: { ownerId } });
+}
+
 export async function getResume(ownerId: string, resumeId: string) {
   const row = await prisma.resume.findFirst({
     where: { id: resumeId, ownerId },
