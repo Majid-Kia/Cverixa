@@ -59,3 +59,28 @@ it("reports a plan usage limit received during streaming", async () => {
     category: "rate_limit",
   });
 });
+
+it("reports a timeout when the deadline passes while the response is still streaming", async () => {
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // The response starts and then never reaches a terminal event.
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "response.created", response: {} })}\n\n`));
+        init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true });
+      },
+    });
+    return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+  });
+  await expect(new ChatGPTProvider(5_000).generateStructured({ ...request, timeoutMs: 50 })).rejects.toMatchObject({
+    category: "timeout",
+    message: expect.stringContaining("Raise the timeout in AI Settings"),
+  });
+});
+
+it("reports an early end when the stream closes before the deadline without a final event", async () => {
+  vi.stubGlobal("fetch", async () => eventStream({ type: "response.created", response: {} }));
+  await expect(new ChatGPTProvider(5_000).generateStructured(request)).rejects.toMatchObject({
+    category: "invalid_response",
+  });
+});

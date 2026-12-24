@@ -41,6 +41,15 @@ function inferenceError(code: string | undefined, status?: number) {
   return new AIProviderError("chatgpt", "provider_error", "ChatGPT did not complete the request. Try again.");
 }
 
+function timeoutError(timeoutMs: number) {
+  return new AIProviderError(
+    "chatgpt",
+    "timeout",
+    `ChatGPT did not finish within ${Math.round(timeoutMs / 1000)} seconds. Raise the timeout in AI Settings or choose a faster model.`,
+    true,
+  );
+}
+
 export class ChatGPTProvider implements AIProvider {
   readonly id = "chatgpt" as const;
   readonly displayName = "ChatGPT plan";
@@ -82,6 +91,7 @@ export class ChatGPTProvider implements AIProvider {
   async generateStructured<T>(request: StructuredGenerationRequest<T>): Promise<StructuredGenerationResult<T>> {
     const started = Date.now();
     const timeout = request.timeoutMs ?? this.timeoutMs;
+    const deadline = AbortSignal.timeout(timeout);
     try {
       const client = new OpenAI({
         baseURL: chatgptResource,
@@ -101,7 +111,7 @@ export class ChatGPTProvider implements AIProvider {
           stream: true,
           text: { format: { type: "json_schema", name: request.task, schema: request.jsonSchema, strict: false } },
         },
-        { signal: AbortSignal.timeout(timeout) },
+        { signal: deadline },
       );
       for await (const event of stream) {
         if (event.type === "response.failed") throw inferenceError(event.response.error?.code);
@@ -125,6 +135,9 @@ export class ChatGPTProvider implements AIProvider {
           durationMs: Date.now() - started,
         };
       }
+      // The SDK ends the stream without an error when its signal aborts, so a deadline reached
+      // while the model is still writing arrives here and not in the catch below.
+      if (deadline.aborted) throw timeoutError(timeout);
       throw new AIProviderError("chatgpt", "invalid_response", "ChatGPT’s response ended early.", true);
     } catch (error) {
       if (error instanceof AIProviderError) throw error;
@@ -132,7 +145,7 @@ export class ChatGPTProvider implements AIProvider {
         error instanceof OpenAI.APIConnectionTimeoutError ||
         (error instanceof Error && ["AbortError", "TimeoutError", "APIUserAbortError"].includes(error.name))
       ) {
-        throw new AIProviderError("chatgpt", "timeout", "The request to ChatGPT timed out.", true);
+        throw timeoutError(timeout);
       }
       if (error instanceof OpenAI.APIError) throw inferenceError(error.code ?? undefined, error.status);
       throw new AIProviderError("chatgpt", "network", "Could not reach ChatGPT.", true);
