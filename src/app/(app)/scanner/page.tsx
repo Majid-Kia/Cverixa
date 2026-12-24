@@ -14,13 +14,19 @@ import {
   WORK_ARRANGEMENT_LABELS,
 } from "@/features/job-scanner/constants";
 import { countryName } from "@/features/job-scanner/countries";
-import { getScannerSummary, listListings, type ListingSort } from "@/features/job-scanner/listings-service";
+import {
+  classifyUncheckedListings,
+  getScannerSummary,
+  listListings,
+  type ListingSort,
+  type ListingViewOptions,
+} from "@/features/job-scanner/listings-service";
 import { getJobSearchPreferences, getSourceSettings } from "@/features/job-scanner/preferences-service";
 import { getScanState } from "@/features/job-scanner/scan-service";
 import { LINK_ONLY_SOURCES, sourceLabel } from "@/features/job-scanner/sources/registry";
 import { formatDateTime, truncate } from "@/lib/utils";
 import { requireUser } from "@/server/security/session";
-import { MatchScore, RelocationBadge, ScanStatusBadge, SponsorshipBadge } from "./badges";
+import { ListingFlags, MatchScore, RelocationBadge, ScanStatusBadge, SponsorshipBadge } from "./badges";
 import { ListingStatusSelect } from "./listing-status-select";
 import { ScanPanel } from "./scan-panel";
 import { SearchShortcuts } from "./search-shortcuts";
@@ -73,10 +79,17 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
   ]);
   const sort = SORTS.some((option) => option.value === params.sort) ? (params.sort as ListingSort) : "priority";
   const minScore = Number(params.minScore) > 0 ? Math.min(100, Number(params.minScore)) : 0;
+  // Listings saved before languages were recorded are read once, so the English filter covers them.
+  await classifyUncheckedListings(user.id);
+  const view: ListingViewOptions = {
+    maxAgeDays: preferences.maxPostingAgeDays,
+    englishOnly: preferences.englishOnly,
+  };
   const [summary, results] = await Promise.all([
     getScannerSummary(user.id, {
       lastScanId: scans.last?.id ?? null,
       highRelevanceThreshold: preferences.rubric.highRelevanceThreshold,
+      view,
     }),
     listListings(user.id, {
       country: params.country,
@@ -87,8 +100,15 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
       minScore,
       status: params.status,
       sort,
+      view,
     }),
   ]);
+  const defaultView = !params.status || params.status === "active";
+  const hiddenReasons = [
+    "no longer listed at their source",
+    preferences.maxPostingAgeDays > 0 ? `published more than ${preferences.maxPostingAgeDays} days ago` : null,
+    preferences.englishOnly ? "not written in English or requiring another language" : null,
+  ].filter(Boolean);
   const enabledSources = sources.filter((setting) => setting.enabled);
   const profileReady = Boolean(profile.revisionId && profile.confirmedAt);
   const providerReady = Boolean(ai.defaultProviderId && ai.defaultModelId);
@@ -247,7 +267,11 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-5">
-        <Stat label="Jobs discovered" value={summary.total} />
+        <Stat
+          label="Jobs discovered"
+          value={summary.total}
+          hint={summary.hidden > 0 ? `${summary.hidden} hidden as closed, old or not in English` : undefined}
+        />
         <Stat label="New since previous scan" value={summary.newSinceLastScan} />
         <Stat label="Confirmed sponsorship" value={summary.confirmed} hint="Stated in the posting" />
         <Stat label="Possible sponsorship" value={summary.possible} hint="Related evidence only" />
@@ -317,7 +341,7 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
           </Field>
           <Field label="Status" htmlFor="filter-status">
             <Select id="filter-status" name="status" defaultValue={params.status ?? "active"}>
-              <option value="active">Active (not dismissed or rejected)</option>
+              <option value="active">Current (open, recent, not dismissed)</option>
               <option value="all">All</option>
               {LISTING_STATUSES.map((status) => (
                 <option key={status} value={status}>
@@ -351,6 +375,20 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
           </div>
         </form>
       </Card>
+
+      {defaultView && summary.hidden > 0 ? (
+        <p className="text-muted mb-4 text-sm">
+          {summary.hidden} listing{summary.hidden === 1 ? " is" : "s are"} hidden: {hiddenReasons.join(", ")}. Listings
+          you saved, applied to or imported are always shown.{" "}
+          <Link href="/scanner?status=all" className="text-primary font-medium hover:underline">
+            Show all
+          </Link>
+          {" · "}
+          <Link href="/settings/job-search#freshness" className="text-primary font-medium hover:underline">
+            Change these filters
+          </Link>
+        </p>
+      ) : null}
 
       {results.listings.length === 0 ? (
         <EmptyState
@@ -388,6 +426,11 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
                         <SponsorshipBadge status={listing.sponsorshipStatus} />
                         <RelocationBadge status={listing.relocationStatus} />
                         {listing.workAuthRequired ? <Badge tone="warning">Work authorisation required</Badge> : null}
+                        <ListingFlags
+                          closedAt={listing.closedAt}
+                          language={listing.language}
+                          languageRequirement={listing.languageRequirement}
+                        />
                         <Badge>
                           {sourceLabel(listing.sourceId)}
                           {listing.ingestion === "manual" ? " (imported)" : ""}
@@ -454,7 +497,8 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
         <CardTitle>Search sites that cannot be scanned</CardTitle>
         <p className="text-muted mb-3 text-sm">
           These sites do not offer a permitted way to read their listings automatically, so Cverixa does not scan them.
-          Open a search in your browser, then{" "}
+          LinkedIn now searches with AI from a request in plain words, so its link carries a sentence instead of
+          keywords. Open a search in your browser, then{" "}
           <Link href="/scanner/import" className="text-primary font-medium hover:underline">
             import a posting
           </Link>{" "}
@@ -463,6 +507,7 @@ export default async function ScannerPage({ searchParams }: { searchParams: Prom
         <SearchShortcuts
           keywords={preferences.keywords.filter((keyword) => !keyword.startsWith("-"))}
           countries={preferences.countries.map((code) => ({ code, name: countryName(code) }))}
+          englishOnly={preferences.englishOnly}
         />
       </Card>
     </>

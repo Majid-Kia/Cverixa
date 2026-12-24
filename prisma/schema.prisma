@@ -243,6 +243,10 @@ model JobSearchPreferences {
   preferRelocation        Boolean   @default(true)
   excludeWorkAuthRequired Boolean   @default(true)
   excludeNoSponsorship    Boolean   @default(true)
+  /// Leave out postings published longer ago than this many days. 0 means no limit.
+  maxPostingAgeDays       Int       @default(30)
+  /// Keep only postings written in English that do not require another language.
+  englishOnly             Boolean   @default(true)
   aiMatchingEnabled       Boolean   @default(true)
   maxAnalysesPerScan      Int       @default(25)
   /// Matching rubric weights and the high-relevance threshold (see docs/job-scanner.md).
@@ -306,6 +310,13 @@ model JobListing {
   postedAt            DateTime?
   discoveredAt        DateTime  @default(now())
   lastSeenAt          DateTime  @default(now())
+  /// Set when a source that lists every open posting of a company no longer lists this one.
+  closedAt            DateTime?
+  /// Language the posting is written in: an ISO 639-1 code, "unknown" when it could not be
+  /// told, or null when the listing has not been checked yet.
+  language            String?
+  /// A language other than English the posting requires ("German"), when it states one.
+  languageRequirement String?
   firstScanId         String?
   lastScanId          String?
   seenCount           Int       @default(1)

@@ -8,8 +8,20 @@ import { prisma } from "@/server/database/client";
 import { toJson } from "@/server/database/json";
 import { SCAN_LIMITS, type ScanPhase, type ScanProgress, type ScanStatus, type ScanTrigger } from "./constants";
 import { analyzeListings, loadMatchContext, refreshStaleMatches, type MatchContext } from "./analysis-service";
-import { saveCandidate } from "./listings-service";
-import { dedupeCandidates, processSourceJob, type Candidate, type ListingFilters, type SkipReason } from "./pipeline";
+import {
+  classifyUncheckedListings,
+  currentListingsWhere,
+  saveCandidate,
+  type ListingViewOptions,
+} from "./listings-service";
+import {
+  dedupeCandidates,
+  postingCutoff,
+  processSourceJob,
+  type Candidate,
+  type ListingFilters,
+  type SkipReason,
+} from "./pipeline";
 import { getJobSearchPreferences, getSourceSettings, type SourceSetting } from "./preferences-service";
 import { createSourceHttp, sourceErrorMessage } from "./sources/http";
 import type { SourceQuery } from "./sources/types";
@@ -24,6 +36,8 @@ export interface ScanDependencies {
   sources?: SourceSetting[];
   /** Delay before the single AI retry. */
   aiRetryDelayMs?: number;
+  /** The current time, for deciding which postings are too old. */
+  now?: () => Date;
 }
 
 interface SourceOutcome {
@@ -37,6 +51,10 @@ interface SourceOutcome {
   warnings: string[];
   skipped: Partial<Record<SkipReason, number>>;
   candidates: Candidate[];
+  /** Ids of every posting the source returned, before filtering. */
+  listedIds: Set<string>;
+  /** Id prefixes for which `listedIds` is everything open at the source (see `SourceFetchResult`). */
+  completeScopes: string[];
 }
 
 const isUniqueViolation = (error: unknown) =>
@@ -130,6 +148,7 @@ async function runSource(
   query: SourceQuery,
   filters: ListingFilters,
   deps: ScanDependencies,
+  now: Date,
 ): Promise<SourceOutcome> {
   const { source } = setting;
   const started = Date.now();
@@ -144,6 +163,8 @@ async function runSource(
     warnings: [],
     skipped: {},
     candidates: [],
+    listedIds: new Set(),
+    completeScopes: [],
   };
   const skip = (reason: string): SourceOutcome => ({ ...outcome, status: "skipped", error: reason });
 
@@ -174,8 +195,10 @@ async function runSource(
     const result = await source.fetchJobs(query, setting.config, { http });
     outcome.fetched = result.jobs.length;
     outcome.warnings = result.warnings.slice(0, 20);
+    outcome.completeScopes = result.completeScopes ?? [];
     for (const job of result.jobs) {
-      const processed = processSourceJob(job, { id: source.id, label: source.displayName }, filters);
+      if (job.externalId) outcome.listedIds.add(job.externalId.slice(0, 200));
+      const processed = processSourceJob(job, { id: source.id, label: source.displayName }, filters, now);
       if (processed.kind === "keep") outcome.candidates.push(processed.candidate);
       else outcome.skipped[processed.reason] = (outcome.skipped[processed.reason] ?? 0) + 1;
     }
@@ -191,6 +214,49 @@ async function runSource(
   outcome.requestCount = http.requestCount;
   outcome.durationMs = Date.now() - started;
   return outcome;
+}
+
+/**
+ * Mark listings as closed when their source no longer lists them. Only sources that returned every
+ * open posting of a company can tell (a company board read in full); a listing found again by this
+ * scan on any source is left alone. Returns how many listings were closed.
+ */
+async function closeDelistedListings(ownerId: string, scanId: string, outcomes: SourceOutcome[]): Promise<number> {
+  let closed = 0;
+  for (const outcome of outcomes) {
+    if (outcome.status !== "completed" || outcome.completeScopes.length === 0) continue;
+    const open = await prisma.jobListing.findMany({
+      where: {
+        ownerId,
+        sourceId: outcome.sourceId,
+        ingestion: "automatic",
+        closedAt: null,
+        OR: [{ lastScanId: null }, { lastScanId: { not: scanId } }],
+      },
+      select: { id: true, externalId: true },
+    });
+    const gone = open
+      .filter(
+        (listing) =>
+          outcome.completeScopes.some((scope) => listing.externalId.startsWith(scope)) &&
+          !outcome.listedIds.has(listing.externalId),
+      )
+      .map((listing) => listing.id);
+    if (gone.length === 0) continue;
+    await prisma.$transaction([
+      prisma.jobListing.updateMany({ where: { id: { in: gone } }, data: { closedAt: new Date() } }),
+      prisma.jobListingEvent.createMany({
+        data: gone.map((listingId) => ({
+          ownerId,
+          listingId,
+          type: "closed",
+          detail: "No longer listed at the source. The position was probably filled or withdrawn.",
+        })),
+      }),
+    ]);
+    closed += gone.length;
+  }
+  return closed;
 }
 
 /**
@@ -225,12 +291,22 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
   try {
     const preferences = await getJobSearchPreferences(ownerId);
     const settings = (deps.sources ?? (await getSourceSettings(ownerId))).filter((setting) => setting.enabled);
+    const now = deps.now?.() ?? new Date();
+    const view: ListingViewOptions = {
+      maxAgeDays: preferences.maxPostingAgeDays,
+      englishOnly: preferences.englishOnly,
+      now,
+    };
     const query: SourceQuery = {
       keywords: preferences.keywords,
       countries: preferences.countries,
       workArrangements: preferences.workArrangements,
+      postedAfter: postingCutoff(preferences.maxPostingAgeDays, now),
+      englishOnly: preferences.englishOnly,
     };
     const filters: ListingFilters = { ...query, ...preferences };
+    // Listings saved before languages were recorded are read now, so the filters apply to them too.
+    await classifyUncheckedListings(ownerId, 2000);
     progress.sourcesTotal = settings.length;
     await report("fetching", { sources: toJson(settings.map((setting) => setting.source.id)) });
     if (settings.length === 0) {
@@ -241,7 +317,7 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
     }
 
     const outcomes = await mapLimit(settings, SCAN_LIMITS.sourceConcurrency, async (setting) => {
-      const outcome = await runSource(setting, ownerId, query, filters, deps);
+      const outcome = await runSource(setting, ownerId, query, filters, deps, now);
       progress.sourcesDone += 1;
       await report("fetching");
       return outcome;
@@ -280,6 +356,7 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
       }
       if (saved.contentChanged) needsAnalysis.push(saved.listingId);
     }
+    const closedCount = await closeDelistedListings(ownerId, scanId, outcomes);
 
     await prisma.jobScanSourceResult.createMany({
       data: outcomes.map((outcome) => ({
@@ -329,10 +406,10 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
     }
     if (preferences.aiMatchingEnabled && preferences.maxAnalysesPerScan > 0 && context) {
       // New and changed listings first, then earlier ones still waiting; confirmed sponsorship first.
+      // Listings hidden from the default view (closed, too old, not for English speakers) are not analysed.
       const pending = await prisma.jobListing.findMany({
         where: {
-          ownerId,
-          status: { notIn: ["dismissed", "rejected"] },
+          AND: [currentListingsWhere(ownerId, view)],
           OR: [
             { id: { in: needsAnalysis } },
             { analysis: { is: null } },
@@ -397,6 +474,7 @@ export async function executeScan(scanId: string, deps: ScanDependencies = {}): 
         fetched,
         inScanDuplicates,
         saveFailures,
+        closed: closedCount,
         skipped: outcomes.reduce<Record<string, number>>((all, outcome) => {
           for (const [reason, count] of Object.entries(outcome.skipped))
             all[reason] = (all[reason] ?? 0) + (count ?? 0);
@@ -483,6 +561,8 @@ export interface ScanDetail extends ScanView {
   diagnostics: {
     fetched: number;
     inScanDuplicates: number;
+    /** Listings marked closed because their source no longer lists them. */
+    closed: number;
     skipped: Record<string, number>;
     warnings: string[];
   };
@@ -520,6 +600,7 @@ export async function getScanDetail(ownerId: string, id: string): Promise<ScanDe
     diagnostics: {
       fetched: Number(diagnostics.fetched ?? 0),
       inScanDuplicates: Number(diagnostics.inScanDuplicates ?? 0),
+      closed: Number(diagnostics.closed ?? 0),
       skipped: record(diagnostics.skipped),
       warnings: strings(diagnostics.warnings),
     },

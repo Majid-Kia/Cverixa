@@ -60,6 +60,10 @@ export const jobSearchPreferencesSchema = z.object({
   preferRelocation: z.boolean(),
   excludeWorkAuthRequired: z.boolean(),
   excludeNoSponsorship: z.boolean(),
+  /** Postings published longer ago than this many days are left out; 0 means no limit. */
+  maxPostingAgeDays: z.coerce.number().int().min(0).max(SCAN_LIMITS.maxPostingAgeCeilingDays).default(30),
+  /** Keep only postings written in English that do not require another language. */
+  englishOnly: z.boolean().default(true),
   aiMatchingEnabled: z.boolean(),
   maxAnalysesPerScan: z.coerce.number().int().min(0).max(SCAN_LIMITS.maxAnalysesPerScanCeiling),
   rubric: rubricSchema,
@@ -77,6 +81,8 @@ export const DEFAULT_PREFERENCES: JobSearchPreferencesInput = {
   preferRelocation: true,
   excludeWorkAuthRequired: true,
   excludeNoSponsorship: true,
+  maxPostingAgeDays: 30,
+  englishOnly: true,
   aiMatchingEnabled: true,
   maxAnalysesPerScan: 25,
   rubric: DEFAULT_RUBRIC,

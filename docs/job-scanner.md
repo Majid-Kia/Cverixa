@@ -1,6 +1,6 @@
 # Job Scanner
 
-The Job Scanner finds job postings for the owner's target countries and job titles, records what each posting says about visa sponsorship and relocation, scores each posting against the confirmed Master Career Profile, and hands a posting to the existing resume tailoring workflow. It runs on request ("Scan Jobs Now") and on a daily schedule on the server.
+The Job Scanner finds current job postings for English speakers in the owner's target countries and job titles, records what each posting says about visa sponsorship and relocation, scores each posting against the confirmed Master Career Profile, and hands a posting to the existing resume tailoring workflow. It runs on request ("Scan Jobs Now") and on a daily schedule on the server.
 
 Code: `src/features/job-scanner/`. Pages: `/scanner`, `/scanner/[id]`, `/scanner/history`, `/scanner/import`, `/settings/job-search`.
 
@@ -10,17 +10,26 @@ Every source is an adapter in `src/features/job-scanner/sources/` behind one int
 
 ### Scanned automatically
 
-| Source            | Access                                          | Notes                                                                                                                                                                                                                           |
-| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arbeitnow         | Free public job-board API, no key               | Strongest for Germany. Has a visa-sponsorship filter, used by default. No keyword search, so the newest pages are read and filtered. Read at most every 30 minutes.                                                             |
-| Greenhouse boards | Public Job Board API, one request per company   | No search across companies: you list the company boards to follow. 22 boards are preconfigured as a starting point.                                                                                                             |
-| Ashby boards      | Public job posting API, one request per company | Same model as Greenhouse. 16 boards are preconfigured.                                                                                                                                                                          |
-| Remotive          | Free public API for remote jobs                 | Used only when Remote is among the work arrangements. Its terms ask for a link back, a credit and a few requests a day at most: one request per scan, at most every 6 hours.                                                    |
-| Lever boards      | Public Postings API, one request per company    | **Not verified against the live service.** Built from Lever's published documentation and tested with fixtures; the endpoint could not be reached from the machine it was written on. Off by default with no boards configured. |
+| Source                 | Access                                          | Notes                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arbeitnow              | Free public job-board API, no key               | Strongest for Germany, with postings from the Netherlands and Austria. Has a visa-sponsorship filter, used by default. No keyword search, so the newest pages are read and filtered. Everything it returns is a few days old. About a fifth of its postings are in German or Dutch; those are left out by the language filter. Read at most every 30 minutes. |
+| Greenhouse boards      | Public Job Board API, one request per company   | No search across companies: you list the company boards to follow. 30 boards are preconfigured as a starting point.                                                                                                                                                                                                                                           |
+| Ashby boards           | Public job posting API, one request per company | Same model as Greenhouse. 27 boards are preconfigured.                                                                                                                                                                                                                                                                                                        |
+| SmartRecruiters boards | Public Posting API                              | Same model. The list of a company's postings carries no text, so the text is requested only for postings that pass your title, country, age and language filters (at most 40 per scan). 8 boards are preconfigured.                                                                                                                                           |
+| Himalayas              | Free public API for remote jobs, no key         | Searched for your job titles, newest first, and by country when you have up to three. Used only when Remote is among the work arrangements. Its terms ask for a link to the job on Himalayas, so listings open there. Read at most once an hour.                                                                                                              |
+| Lever boards           | Public Postings API, one request per company    | **Not verified against the live service.** Built from Lever's published documentation and tested with fixtures; the endpoint could not be reached from the machine it was written on, in November and again in December 2026. Off by default with no boards configured.                                                                                       |
 
-Arbeitnow, Greenhouse, Ashby and Remotive were confirmed against the live services on 2026-11-24. One scan with the default settings read 6,359 postings with 41 requests in about 16 seconds.
+Arbeitnow, Greenhouse, Ashby, SmartRecruiters and Himalayas were confirmed against the live services on 2026-12-24.
 
-The preconfigured company boards are companies whose boards existed on that date. They are not a statement that those companies sponsor visas. Edit the lists in Settings > Job Search Preferences; a board that no longer exists is reported as a warning for that board and does not fail the source.
+The sources were revised on that date:
+
+- **Remotive was retired.** Its public feed had shrunk to 12 postings. Listings found through it earlier are kept and still labelled Remotive.
+- **Himalayas replaces it** for remote jobs: one live scan with the default titles read 258 postings with 15 requests and kept 14 published in the last 30 days.
+- **SmartRecruiters was added**: 2,851 postings on the 8 default boards, read with 33 requests.
+- **Company boards carry many old postings.** On the 143 Greenhouse and Ashby boards sampled, the median posting was two to five months old and some were years old. This is why the scanner has a posting-age limit (see Freshness). With the default 30-day limit and the default frontend titles, most company boards contribute nothing in a given week; the boards added to the defaults are the ones that had the most engineering postings from the last 30 days, in English, in the suggested countries.
+- Sources tried and not added: Adzuna (needs a key and returns truncated descriptions), Landing.jobs (mostly Portugal, old dates), The Muse (blocks automated clients), Remote OK and Jobicy (both reachable, but their yield was not measured; Himalayas was chosen for remote jobs because it can be searched by title and country).
+
+The preconfigured company boards are companies whose boards existed and had openings on that date. They are not a statement that those companies sponsor visas. Edit the lists in Settings > Job Search Preferences; a board that no longer exists is reported as a warning for that board and does not fail the source. Your saved board lists are not changed by an update; the new defaults apply to sources you have not saved settings for.
 
 ### Linked, not scanned
 
@@ -33,7 +42,13 @@ The preconfigured company boards are companies whose boards existed on that date
 
 For these sites Cverixa does two things, and says so in the interface ("Linked externally, not scanned"):
 
-1. **Search shortcuts** on the Job Scanner page open the site's own search for one of your titles and countries in your browser. Nothing is fetched by the server. None of these sites has a visa-sponsorship filter, so by default the LinkedIn and Indeed shortcuts add the phrases "visa sponsorship", "visa support", "work permit" and "relocation package" to the search (joined with OR), which limits the results to postings whose text contains one of them. That is a text match, not a classification: it also returns postings that say sponsorship is not offered, and it misses postings that offer it in other words. Importing a posting shows what it actually states.
+1. **Search shortcuts** on the Job Scanner page open the site's own search for one of your titles and countries in your browser. Nothing is fetched by the server. None of these sites has a visa-sponsorship filter.
+   - **LinkedIn** replaced its keyword-and-filter job search with an AI-powered search that reads a request in plain words. The shortcut therefore opens `linkedin.com/jobs/search-results/` with one sentence built from your title, country and preferences, for example "Frontend Engineer jobs in Germany for English speakers that offer visa sponsorship or relocation support". The sentence is shown next to the link. The older link (`/jobs/search/` with `keywords` and `location`, and quoted phrases joined with OR) is no longer used: LinkedIn sends it to the new search and drops the filters. LinkedIn does not document this address; if it changes, the link opens LinkedIn's job search without the request and the sentence can be pasted in.
+   - **Indeed** still searches by keyword, so the phrases "visa sponsorship", "visa support", "work permit" and "relocation package" are added to the search (joined with OR). That is a text match, not a classification: it also returns postings that say sponsorship is not offered, and it misses postings that offer it in other words.
+   - EURES and Welcome to the Jungle are searched by title and country only.
+
+   Importing a posting shows what it actually states.
+
 2. **Import a posting** (`/scanner/import`): paste the link and the text of a posting you found. The link is stored but never opened by the server. The posting is then classified, scored, tracked and tailored like a scanned listing, and is marked "Imported by you". A LinkedIn link keeps its LinkedIn job id, so importing it twice does not duplicate it.
 
 Glassdoor and Wellfound have no public API either; postings from them can be imported the same way.
@@ -53,11 +68,12 @@ LinkedIn scanning is therefore **not** implemented, because no working, permitte
 
 1. **Lock.** A scan takes a unique-column lock for the owner, so two scans cannot overlap whatever started them. A scan that stopped reporting for 15 minutes (the server stopped) is marked failed and its lock released.
 2. **Fetch** from each enabled source, three at a time.
-3. **Filter** each posting (`pipeline.ts`), cheapest checks first: title against your job titles, country, work arrangement, then the visa filters. Every posting that is left out is counted by reason, and the counts are shown in the scan history.
+3. **Filter** each posting (`pipeline.ts`), cheapest checks first: title against your job titles, posting age, country, work arrangement, language, then the visa filters. Every posting that is left out is counted by reason, and the counts are shown in the scan history.
 4. **De-duplicate** across sources before anything is saved or analysed.
 5. **Save.** A known job is updated in place; only a job seen for the first time creates a listing.
-6. **Analyse** new and changed listings with the AI provider, within the limits below.
-7. **Score** every listing whose score is out of date (no AI involved).
+6. **Close.** Listings that a company board no longer carries are marked as no longer listed (see Freshness).
+7. **Analyse** new and changed listings with the AI provider, within the limits below. Listings hidden from the default view (closed, too old, not for English speakers) are not analysed.
+8. **Score** every listing whose score is out of date (no AI involved).
 
 Outcomes: `completed`; `partial` when a source failed, a listing could not be saved or AI analysis had a problem; `failed` only when every source that ran failed. Results saved before a failure are kept.
 
@@ -72,6 +88,25 @@ A listing is kept when its title contains every word of one of your lines, in an
 ### Duplicates
 
 A job is recognised as already known by, in order: the source's own id, the posting URL (tracking parameters removed), and a signature of the normalised company, title and place. The last one matches the same job on two sources. Rediscovery updates the listing's metadata and "last seen" time; the tracking status and history are never reset. If the posting text changed, the listing is classified and analysed again and the change is recorded in its history.
+
+## Freshness
+
+Three things keep old postings out. The first two are set in Settings > Job Search Preferences > Freshness and language.
+
+- **Posting-age limit** (`maxPostingAgeDays`, default 30 days; choices 7, 14, 30, 60, 90 or any time). A scan leaves out postings published longer ago than the limit ("Published longer ago than your limit" in the scan history). The age is the publication date the source gives; a posting without a date is kept.
+- **Default view.** The Job Scanner page shows current listings: not dismissed or rejected, still listed at the source, within the age limit, and for English speakers. Listings that have grown older than the limit since they were found drop out of this view on their own. Nothing is deleted: the page says how many listings are hidden and "Show all" lists them. A listing you saved, applied to, are interviewing for or hold an offer from, and a posting you imported yourself, is always shown.
+- **Closed postings.** Greenhouse, Ashby, SmartRecruiters and Lever return every open posting of a company. When a board was read in full and a listing found there earlier is missing from it, the listing is marked "No longer listed" with the date, and its history records it. If the posting appears again it is reopened. Nothing is closed when a board failed, came back empty or was only partly read, or for sources that are searches or feeds (Arbeitnow, Himalayas), where absence proves nothing; those listings leave the default view through the age limit.
+
+## Language
+
+The scanner is for jobs an English speaker can apply for (`englishOnly`, on by default; `language.ts`). Two checks run on every posting, with no AI and no network:
+
+- **The language the posting is written in.** Measured from the share of very common words of each language in the text (English, German, Dutch, French, Spanish, Italian, Portuguese, Swedish, Danish, Norwegian, Polish, Czech, Finnish) and from the script (Japanese, Korean, Chinese, Hebrew, Cyrillic, Arabic, Greek, Thai). A posting written in another language is left out ("Posting is not written in English"): a company that advertises in Dutch expects Dutch. A posting with an English introduction and a German or Dutch body counts as not English. Text shorter than about 40 words is not judged from its words; the language the source states is used, and without one the posting is kept.
+- **A language the posting requires.** A posting in English that asks for another language ("Fluent in Dutch and English", "German (C1)", "Dutch-speaking" in the title) is left out ("Posting requires a language other than English"). Wording that makes the language optional is not a requirement: "German is a plus", "nice to have", "English or German".
+
+The thresholds were set on about 15,700 live postings: English text scores 0.14 to 0.26 on the English word share and text in other languages below 0.04. The requirement rules are a conservative heuristic over English sentences. They can miss a requirement phrased in a way they do not know, and a posting that needs another language without saying so cannot be detected.
+
+With the filter off, postings in any language are saved; each listing still shows "Posting in Dutch" or "Requires German". Listings saved before this was introduced are read from their stored text the next time the Job Scanner page is opened or a scan runs.
 
 ## Visa sponsorship classification
 
@@ -127,7 +162,7 @@ Weights and the high-relevance threshold (default 70) are edited in Settings > J
 | Attempts per listing              | 3, then left for a manual retry                                                                                                                                                                     |
 | Provider                          | The owner's default provider only. The scanner never switches provider. If none is configured, or it fails, listings are still discovered and classified and the scan says why they are not scored. |
 | Source concurrency                | 3 sources at a time; boards within a source one after another                                                                                                                                       |
-| Requests per source per scan      | Arbeitnow 6, Greenhouse 60, Ashby 60, Lever 60, Remotive 1                                                                                                                                          |
+| Requests per source per scan      | Arbeitnow 6, Greenhouse 60, Ashby 60, SmartRecruiters 160 (lists, plus the text of at most 40 postings), Himalayas 24, Lever 60                                                                     |
 | Company boards per source         | 40                                                                                                                                                                                                  |
 | Listings kept per source per scan | 150, newest first                                                                                                                                                                                   |
 | Manual scans                      | 6 per hour per owner (in memory, per instance), and never two at once                                                                                                                               |
@@ -166,9 +201,9 @@ Any scheduler that can send an HTTP request with a header works the same way (Re
 
 ## Tracking and history
 
-Listing statuses: New, Saved, Applied, Interviewing, Rejected, Offer, Dismissed. A change is saved at once and added to the listing's history (`JobListingEvent`). Dismissed and Rejected listings are hidden from the default view and kept; a later scan does not bring them back as new.
+Listing statuses: New, Saved, Applied, Interviewing, Rejected, Offer, Dismissed. A change is saved at once and added to the listing's history (`JobListingEvent`). Dismissed and Rejected listings are hidden from the default view and kept; a later scan does not bring them back as new. The default view also leaves out closed, too old and non-English listings (see Freshness and Language).
 
-Scan History lists every run: id, trigger (manual or scheduled), start and finish, status, sources queried, countries and titles searched, postings read, jobs discovered, new jobs, duplicates, postings left out by reason, and per source the requests made, duration, errors and warnings.
+Scan History lists every run: id, trigger (manual or scheduled), start and finish, status, sources queried, countries and titles searched, postings read, jobs discovered, new jobs, duplicates, postings left out by reason, listings marked as no longer listed, and per source the requests made, duration, errors and warnings.
 
 ## Resume tailoring
 
@@ -203,18 +238,24 @@ curl -i -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/ap
 
 ## Tests
 
-- `tests/unit/job-scanner-*.test.ts`: location resolution and country filtering, title matching, duplicate signatures, sponsorship classification, AI quote verification and prompt injection, schedule arithmetic across time zones, the rubric, and every source adapter with the request guard.
-- `tests/integration/job-scanner.test.ts`: complete scans against a real database with every source answered from fixtures (`tests/fixtures/job-sources.ts`) and the mock AI provider.
+- `tests/unit/job-scanner-*.test.ts`: location resolution and country filtering, title matching, duplicate signatures, language detection and language requirements, the posting-age limit, sponsorship classification, AI quote verification and prompt injection, schedule arithmetic across time zones, the rubric, and every source adapter with the request guard.
+- `tests/integration/job-scanner.test.ts`: complete scans against a real database with every source answered from fixtures (`tests/fixtures/job-sources.ts`) and the mock AI provider, including the age limit with a fixed clock, closed and reopened postings, and the default view.
 - `tests/e2e/job-scanner.spec.ts`: preferences, import, sponsorship display, tracking and the hand-off to Generate Resume in the browser.
 
 No automated test contacts a job source. The browser tests run the server with `JOB_SCAN_ENABLE_DEMO_SOURCE=true`, which adds an offline source of invented postings ("Demo jobs", `sources/demo.ts`), the counterpart of the mock AI provider. It is also useful for trying the feature without network access. Never set it on a real deployment: it would mix invented jobs with real ones.
 
 ## Known limitations
 
-- Greenhouse, Ashby and Lever cannot be searched across companies, so coverage is the boards you list.
+- Greenhouse, Ashby, SmartRecruiters and Lever cannot be searched across companies, so coverage is the boards you list.
+- Fresh postings are fewer than open postings. With a 30-day limit a scan finds far fewer listings than before the limit existed; widen the limit, the job titles or the board lists to find more.
+- The Lever adapter is still unverified against the live service.
+- The LinkedIn shortcut relies on an address LinkedIn does not document, taken from public reports of its AI job search; it was not opened while signed in during development.
+- Language requirements are read by rules, in English only. A bilingual posting is treated as not English when most of it is in another language.
+- Himalayas' search is broad: most of what it returns does not match your titles and is filtered out afterwards, and only the newest pages of each search are read (3 by default, 5 at most; 24 requests per scan). Remote jobs older than those pages reach are not found.
 - The city gazetteer covers well-known cities. A posting that gives only a small town and no country is left out when a country filter is set.
 - Two openings with the same title at the same company in the same city are treated as one listing.
 - Sponsorship rules are English-first with a few German phrases.
-- A listing that disappears from its source is not marked closed; "last seen" shows when it was last found.
+- A listing from Arbeitnow or Himalayas that disappears from the source is not marked closed, because a search result cannot show that; "last seen" shows when it was last found and the age limit removes it from the default view.
+- SmartRecruiters companies with more than 1,000 open postings are read only in part, so nothing is closed for them.
 - The manual-scan rate limit is in memory and per instance, like the login limiter.
 - The in-process schedule check assumes one server instance is enough to trigger it; with several instances the database claim still prevents double runs.

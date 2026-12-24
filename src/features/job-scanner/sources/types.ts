@@ -9,6 +9,13 @@ export interface SourceQuery {
   /** ISO country codes; empty means any country. */
   countries: string[];
   workArrangements: WorkArrangement[];
+  /**
+   * Postings published before this moment are left out afterwards; null when there is no limit.
+   * A source that pays per posting (a request for each description) can use it to skip old ones.
+   */
+  postedAfter: Date | null;
+  /** The owner wants postings written in English only. A source that states the language can skip the rest. */
+  englishOnly: boolean;
 }
 
 /**
@@ -35,12 +42,21 @@ export interface SourceJob {
   postedAt?: Date | null;
   /** True when the source itself lists the posting under visa sponsorship. */
   sponsorshipFlag?: boolean;
+  /** Language the source states for the posting ("en", "de-DE"). Used only when the text is too short to tell. */
+  language?: string | null;
 }
 
 export interface SourceFetchResult {
   jobs: SourceJob[];
   /** Problems that did not stop the source (for example one company board that failed). */
   warnings: string[];
+  /**
+   * Prefixes of `externalId` for which `jobs` holds every posting that is open at the source right
+   * now (one prefix per company board that was read in full). A listing with such a prefix that is
+   * missing from `jobs` has been taken down. Sources that return a search result or the newest
+   * pages only leave this out.
+   */
+  completeScopes?: string[];
 }
 
 export interface SourceContext {
@@ -91,18 +107,20 @@ export interface LinkOnlySource extends SourceBase {
   /** Why listings from this source are not ingested automatically. */
   limitation: string;
   /**
-   * Whether the site's search matches quoted phrases joined with OR against the posting text, so a
-   * search can be narrowed to postings that mention sponsorship or relocation.
+   * How the site's search can be narrowed to postings about sponsorship or relocation:
+   * `phrases` when it matches quoted phrases joined with OR against the posting text,
+   * `natural_language` when it takes a request in plain words, `none` when it can do neither.
    */
-  sponsorshipSearch: boolean;
+  sponsorshipSearch: "phrases" | "natural_language" | "none";
   /**
    * A search on the source's own site for one keyword and country; null when the country is not
-   * covered. With `sponsorship`, sites that support it also require a sponsorship or relocation phrase.
+   * covered. With `sponsorship`, sites that support it also ask for sponsorship or relocation.
+   * With `english`, sites searched in plain words also ask for jobs for English speakers.
    */
   searchUrl(
     keyword: string,
     country: { code: string; name: string } | null,
-    options?: { sponsorship?: boolean },
+    options?: { sponsorship?: boolean; english?: boolean },
   ): string | null;
 }
 

@@ -6,7 +6,7 @@ AI-powered resume builder and job-specific resume tailoring platform.
 
 Cverixa keeps one structured **Master Career Profile**, analyses a pasted job description, tailors the profile to it with a pluggable AI provider (OpenAI, Anthropic or a local Ollama model), validates every generated claim against confirmed facts, and renders deterministic PDFs with bundled Inter fonts through server-side Chromium. Nothing is invented: unsupported claims are rejected and reported.
 
-The **Job Scanner** finds jobs in your target countries from sources that publish their listings for this purpose, states what each posting says about visa sponsorship with the sentence it comes from, scores each job against your confirmed profile, runs on request or daily on the server, and opens any listing in the tailoring workflow. See [docs/job-scanner.md](docs/job-scanner.md).
+The **Job Scanner** finds current jobs for English speakers in your target countries from sources that publish their listings for this purpose, states what each posting says about visa sponsorship with the sentence it comes from, scores each job against your confirmed profile, runs on request or daily on the server, and opens any listing in the tailoring workflow. See [docs/job-scanner.md](docs/job-scanner.md).
 
 The product requirements live in [docs/requirements.md](docs/requirements.md).
 
@@ -113,4 +113,4 @@ Owner-only authentication with bcrypt password hashing, database-backed HttpOnly
 - Rate limiting is in-memory and per instance.
 - The evidence matcher is a transparent term-matching heuristic; it reports coverage, never a score.
 - Model identifiers change over time; use **Load models** in AI Settings to pick a live id.
-- Job Scanner: LinkedIn, Indeed, EURES and Welcome to the Jungle cannot be scanned (no permitted access) and are search links plus manual import; Greenhouse, Ashby and Lever cover only the company boards you list; the Lever adapter is not yet verified against the live service. More in [docs/job-scanner.md](docs/job-scanner.md).
+- Job Scanner: LinkedIn, Indeed, EURES and Welcome to the Jungle cannot be scanned (no permitted access) and are search links plus manual import; Greenhouse, Ashby, SmartRecruiters and Lever cover only the company boards you list; language requirements are read by rules and can be missed; the Lever adapter is not yet verified against the live service. More in [docs/job-scanner.md](docs/job-scanner.md).

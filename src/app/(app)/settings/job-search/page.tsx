@@ -22,8 +22,15 @@ const BOARD_HINTS: Record<string, string> = {
     'The name in the company\'s Greenhouse address: boards.greenhouse.io/adyen is "adyen". Add "| Company name" to set the name shown.',
   ashby:
     'The name in the company\'s Ashby address: jobs.ashbyhq.com/lovable is "lovable". Add "| Company name" to set the name shown.',
+  smartrecruiters:
+    'The name in the company\'s SmartRecruiters address: jobs.smartrecruiters.com/Wise is "Wise". Capital letters matter.',
   lever:
     'The name in the company\'s Lever address: jobs.lever.co/acme is "acme". Use "eu.acme" for companies on jobs.eu.lever.co.',
+};
+
+const PAGE_HINTS: Record<string, string> = {
+  arbeitnow: "About 300 postings per page, newest first.",
+  himalayas: "20 postings per page for each of your job titles, newest first.",
 };
 
 function field<T>(config: unknown, key: string): T | null {
@@ -73,7 +80,7 @@ export default async function JobSearchSettingsPage() {
       boardHint: BOARD_HINTS[source.id] ?? "",
       visaSponsorshipOnly: field<boolean>(config, "visaSponsorshipOnly"),
       maxPages: field<number>(config, "maxPages"),
-      category: field<string>(config, "category"),
+      pagesHint: PAGE_HINTS[source.id] ?? "",
     };
   });
 
@@ -99,6 +106,8 @@ export default async function JobSearchSettingsPage() {
             preferRelocation: preferences.preferRelocation,
             excludeWorkAuthRequired: preferences.excludeWorkAuthRequired,
             excludeNoSponsorship: preferences.excludeNoSponsorship,
+            maxPostingAgeDays: preferences.maxPostingAgeDays,
+            englishOnly: preferences.englishOnly,
             aiMatchingEnabled: preferences.aiMatchingEnabled,
             maxAnalysesPerScan: preferences.maxAnalysesPerScan,
             rubric: preferences.rubric,

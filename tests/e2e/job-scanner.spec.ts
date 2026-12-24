@@ -108,7 +108,7 @@ test("sources say whether they are scanned or only linked, and can be switched o
   await expect(sourceCard(page, "Lever boards").getByLabel("Enabled")).not.toBeChecked();
 
   // Switch the real sources off so the scans below use only the offline demo source.
-  for (const name of ["Arbeitnow", "Greenhouse boards", "Ashby boards", "Remotive"]) {
+  for (const name of ["Arbeitnow", "Greenhouse boards", "Ashby boards", "SmartRecruiters boards", "Himalayas"]) {
     const card = sourceCard(page, name);
     await card.getByLabel("Enabled").uncheck();
     await card.getByRole("button", { name: `Save ${name}` }).click();
@@ -280,18 +280,21 @@ test("a LinkedIn posting can be imported and is labelled as imported, not scanne
   await login(page);
   await page.goto("/scanner");
   const shortcuts = page.locator("section", { hasText: "Search sites that cannot be scanned" });
-  // LinkedIn has no sponsorship filter, so the search asks for postings that mention it.
+  // LinkedIn's search is AI-powered: it is sent one request in plain words, not keywords and filters.
   const linkedIn = shortcuts.getByRole("link", { name: "Open LinkedIn Jobs search" });
-  const narrowed = shortcuts.getByLabel("Only postings that mention visa sponsorship or relocation");
+  const narrowed = shortcuts.getByLabel("Ask for visa sponsorship or relocation");
   await expect(narrowed).toBeChecked();
   await expect(linkedIn).toHaveAttribute(
     "href",
-    /^https:\/\/www\.linkedin\.com\/jobs\/search\/\?keywords=Frontend\+Engineer\+%28%22visa\+sponsorship%22\+OR\+.*%29&location=Germany$/,
+    "https://www.linkedin.com/jobs/search-results/?keywords=Frontend+Engineer+jobs+in+Germany+for+English+speakers+that+offer+visa+sponsorship+or+relocation+support",
+  );
+  await expect(shortcuts).toContainText(
+    "Frontend Engineer jobs in Germany for English speakers that offer visa sponsorship or relocation support",
   );
   await narrowed.uncheck();
   await expect(linkedIn).toHaveAttribute(
     "href",
-    "https://www.linkedin.com/jobs/search/?keywords=Frontend+Engineer&location=Germany",
+    "https://www.linkedin.com/jobs/search-results/?keywords=Frontend+Engineer+jobs+in+Germany+for+English+speakers",
   );
   // An exclusion line is not offered as something to search for.
   await expect(shortcuts.getByLabel("Job title").locator("option")).toHaveText([

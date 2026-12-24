@@ -2,8 +2,14 @@ import { describe, expect, it } from "vitest";
 import { arbeitnowSource } from "@/features/job-scanner/sources/arbeitnow";
 import { ashbySource } from "@/features/job-scanner/sources/ashby";
 import { formatBoards, parseBoards } from "@/features/job-scanner/sources/boards";
-import { euresSource, indeedSource, linkedinSource } from "@/features/job-scanner/sources/external-links";
+import {
+  euresSource,
+  indeedSource,
+  linkedinQuery,
+  linkedinSource,
+} from "@/features/job-scanner/sources/external-links";
 import { greenhouseSource } from "@/features/job-scanner/sources/greenhouse";
+import { himalayasSource } from "@/features/job-scanner/sources/himalayas";
 import { createSourceHttp, SourceRequestError, sourceErrorMessage } from "@/features/job-scanner/sources/http";
 import { leverSource } from "@/features/job-scanner/sources/lever";
 import {
@@ -13,21 +19,33 @@ import {
   sourceIdForHost,
   sourceLabel,
 } from "@/features/job-scanner/sources/registry";
-import { remotiveSource } from "@/features/job-scanner/sources/remotive";
+import { smartRecruitersSource } from "@/features/job-scanner/sources/smartrecruiters";
 import type { AutomaticSource, SourceQuery } from "@/features/job-scanner/sources/types";
 import {
   ALL_SOURCES_OK,
   ARBEITNOW_PAGE,
   ASHBY_BOARD,
   GREENHOUSE_BOARD,
+  HIMALAYAS_SEARCH,
   mockFetch,
-  REMOTIVE_FEED,
+  SMARTRECRUITERS_LIST,
 } from "../fixtures/job-sources";
 
-const query: SourceQuery = { keywords: ["Frontend Engineer"], countries: ["DE"], workArrangements: [] };
+const query: SourceQuery = {
+  keywords: ["Frontend Engineer"],
+  countries: ["DE"],
+  workArrangements: [],
+  postedAfter: null,
+  englishOnly: true,
+};
 const noSleep = async () => undefined;
 
-function run<Config>(source: AutomaticSource<Config>, config: Config, routes = ALL_SOURCES_OK) {
+function run<Config>(
+  source: AutomaticSource<Config>,
+  config: Config,
+  routes = ALL_SOURCES_OK,
+  sourceQuery: SourceQuery = query,
+) {
   const { fetchImpl, calls } = mockFetch(routes);
   const http = createSourceHttp({
     allowedHosts: source.allowedHosts,
@@ -36,7 +54,7 @@ function run<Config>(source: AutomaticSource<Config>, config: Config, routes = A
     fetchImpl,
     sleep: noSleep,
   });
-  return source.fetchJobs(query, config, { http }).then((result) => ({ ...result, calls, http }));
+  return source.fetchJobs(sourceQuery, config, { http }).then((result) => ({ ...result, calls, http }));
 }
 
 describe("source registry", () => {
@@ -55,28 +73,34 @@ describe("source registry", () => {
     expect(LINK_ONLY_SOURCES.map((source) => source.id)).toContain("linkedin");
     expect(AUTOMATIC_SOURCES.map((source) => source.id)).not.toContain("linkedin");
     expect(linkedinSource.limitation).toMatch(/does not read LinkedIn/);
-    expect(linkedinSource.searchUrl("Frontend Engineer", { code: "DE", name: "Germany" })).toBe(
-      "https://www.linkedin.com/jobs/search/?keywords=Frontend+Engineer&location=Germany",
-    );
   });
 
-  it("can narrow LinkedIn and Indeed searches to postings that mention sponsorship or relocation", () => {
+  it("opens LinkedIn's AI-powered search with a request in plain words, not keywords and filters", () => {
     const germany = { code: "DE", name: "Germany" };
-    const linkedin = new URL(linkedinSource.searchUrl("Frontend Engineer", germany, { sponsorship: true })!);
-    expect(linkedin.searchParams.get("keywords")).toBe(
-      'Frontend Engineer ("visa sponsorship" OR "visa support" OR "work permit" OR "relocation package")',
+    const plain = new URL(linkedinSource.searchUrl("Frontend Engineer", germany)!);
+    // The AI search lives at /jobs/search-results/ and reads one sentence; there is no location field.
+    expect(plain.origin + plain.pathname).toBe("https://www.linkedin.com/jobs/search-results/");
+    expect(plain.searchParams.get("keywords")).toBe("Frontend Engineer jobs in Germany");
+    expect(plain.searchParams.has("location")).toBe(false);
+
+    const full = new URL(linkedinSource.searchUrl("Frontend Engineer", germany, { sponsorship: true, english: true })!);
+    expect(full.searchParams.get("keywords")).toBe(
+      "Frontend Engineer jobs in Germany for English speakers that offer visa sponsorship or relocation support",
     );
-    expect(linkedin.searchParams.get("location")).toBe("Germany");
+    // Quoted phrases joined with OR were for the keyword search and are not sent any more.
+    expect(full.searchParams.get("keywords")).not.toMatch(/"| OR /);
+    expect(linkedinQuery("React Developer", null, { english: true })).toBe("React Developer jobs for English speakers");
+    expect(linkedinSource.sponsorshipSearch).toBe("natural_language");
+  });
+
+  it("narrows an Indeed search with sponsorship phrases, and leaves sites that cannot do it alone", () => {
+    const germany = { code: "DE", name: "Germany" };
     const indeed = new URL(indeedSource.searchUrl("React Developer", germany, { sponsorship: true })!);
     expect(indeed.hostname).toBe("de.indeed.com");
     expect(indeed.searchParams.get("q")).toContain('"visa sponsorship" OR');
-    // Sites whose search does not support phrases are searched as before, and say so.
-    expect(euresSource.sponsorshipSearch).toBe(false);
+    expect(euresSource.sponsorshipSearch).toBe("none");
     expect(euresSource.searchUrl("React Developer", germany, { sponsorship: true })).toBe(
       euresSource.searchUrl("React Developer", germany),
-    );
-    expect(linkedinSource.searchUrl("Frontend Engineer", germany, { sponsorship: false })).toBe(
-      "https://www.linkedin.com/jobs/search/?keywords=Frontend+Engineer&location=Germany",
     );
   });
 
@@ -91,6 +115,9 @@ describe("source registry", () => {
   it("labels sources and maps import hosts", () => {
     expect(sourceLabel("greenhouse")).toBe("Greenhouse boards");
     expect(sourceLabel("manual")).toBe("Imported");
+    // Listings from a source that is no longer scanned keep its name.
+    expect(sourceLabel("remotive")).toBe("Remotive");
+    expect(AUTOMATIC_SOURCES.map((source) => source.id)).not.toContain("remotive");
     expect(sourceIdForHost("www.linkedin.com")).toBe("linkedin");
     expect(sourceIdForHost("de.indeed.com")).toBe("indeed");
     expect(sourceIdForHost("careers.example.com")).toBe("manual");
@@ -312,22 +339,124 @@ describe("Lever adapter", () => {
   });
 });
 
-describe("Remotive adapter", () => {
-  it("makes one request and marks every posting remote", async () => {
-    const result = await run(remotiveSource, { category: "software-dev" });
-    expect(result.calls).toHaveLength(1);
-    expect(result.jobs).toHaveLength(REMOTIVE_FEED.jobs.length);
-    expect(result.jobs[0]).toMatchObject({ workArrangement: "remote", location: "Europe" });
-    expect(remotiveSource.limits.maxRequestsPerScan).toBe(1);
-    expect(remotiveSource.limits.minIntervalMinutes).toBeGreaterThanOrEqual(360);
+describe("Himalayas adapter", () => {
+  const remote: SourceQuery = { ...query, keywords: ["Frontend Engineer", "Senior Frontend Engineer", "-Native"] };
+
+  it("searches each distinct title once, newest first, and marks every posting remote", async () => {
+    const result = await run(himalayasSource, { maxPages: 1 }, ALL_SOURCES_OK, remote);
+    // "Senior Frontend Engineer" is found by the search for "Frontend Engineer"; an exclusion is not a search.
+    expect(result.calls.map((call) => call.url)).toEqual([
+      "https://himalayas.app/jobs/api/search?q=Frontend+Engineer&sort=recent&ai_training=hide&country=DE&page=1",
+    ]);
+    expect(result.jobs).toHaveLength(HIMALAYAS_SEARCH.jobs.length);
+    expect(result.jobs[0]).toMatchObject({
+      externalId: "companies/driftwood-labs/jobs/senior-frontend-engineer",
+      // The listing links to the job on Himalayas, as its API terms require.
+      url: "https://himalayas.app/companies/driftwood-labs/jobs/senior-frontend-engineer",
+      workArrangement: "remote",
+      location: "Remote - Worldwide",
+    });
+    expect(result.jobs[1]).toMatchObject({
+      location: "Remote - United States, Canada",
+      countryHints: ["United States", "Canada"],
+    });
+    // A search result is not everything that is open, so nothing can be told about closed postings.
+    expect(result.completeScopes).toBeUndefined();
   });
 
-  it("is skipped when remote work is not wanted", () => {
-    expect(
-      remotiveSource.unavailableReason({ ...query, workArrangements: ["onsite"] }, { category: "software-dev" }),
-    ).toMatch(/Remote work is not among/);
-    expect(
-      remotiveSource.unavailableReason({ ...query, workArrangements: ["remote"] }, { category: "software-dev" }),
-    ).toBeNull();
+  it("searches worldwide when many countries are selected, and drops expired and repeated postings", async () => {
+    const many: SourceQuery = { ...remote, countries: ["DE", "NL", "AT", "SE", "DK"] };
+    const expired = {
+      jobs: [
+        ...HIMALAYAS_SEARCH.jobs,
+        { ...HIMALAYAS_SEARCH.jobs[0], guid: "https://himalayas.app/companies/old/jobs/gone", expiryDate: 1000 },
+      ],
+    };
+    const result = await run(himalayasSource, { maxPages: 2 }, [{ match: "himalayas.app", body: expired }], many);
+    expect(result.calls.map((call) => call.url)).toEqual([
+      "https://himalayas.app/jobs/api/search?q=Frontend+Engineer&sort=recent&ai_training=hide&page=1",
+      "https://himalayas.app/jobs/api/search?q=Frontend+Engineer&sort=recent&ai_training=hide&page=2",
+    ]);
+    expect(result.jobs).toHaveLength(2);
+  });
+
+  it("names the owner's countries first when a posting is open to many", async () => {
+    const restricted = {
+      jobs: [
+        {
+          ...HIMALAYAS_SEARCH.jobs[0],
+          locationRestrictions: ["Albania", "Andorra", "Austria", "Belgium", "Croatia", "Germany", "Greece"],
+        },
+      ],
+    };
+    const result = await run(himalayasSource, { maxPages: 1 }, [{ match: "himalayas.app", body: restricted }], remote);
+    expect(result.jobs[0].location).toBe("Remote - Germany, Albania, Andorra, Austria and 3 more countries");
+    // Every country still counts when the posting is matched against the owner's countries.
+    expect(result.jobs[0].countryHints).toHaveLength(7);
+  });
+
+  it("stops paging once the results are older than the owner's limit", async () => {
+    const recent: SourceQuery = { ...remote, postedAfter: new Date((HIMALAYAS_SEARCH.jobs[1].pubDate + 60) * 1000) };
+    const result = await run(himalayasSource, { maxPages: 5 }, ALL_SOURCES_OK, recent);
+    expect(result.calls).toHaveLength(1);
+  });
+
+  it("is skipped when remote work is not wanted and reads at most once an hour", () => {
+    expect(himalayasSource.unavailableReason({ ...query, workArrangements: ["onsite"] }, { maxPages: 2 })).toMatch(
+      /Remote work is not among/,
+    );
+    expect(himalayasSource.unavailableReason({ ...query, workArrangements: ["remote"] }, { maxPages: 2 })).toBeNull();
+    expect(himalayasSource.limits.minIntervalMinutes).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe("SmartRecruiters adapter", () => {
+  const config = { boards: [{ slug: "Havenwerk", name: "Havenwerk" }] };
+  const dutch: SourceQuery = { ...query, countries: ["NL"] };
+
+  it("reads the text only of postings that can pass the owner's filters", async () => {
+    const result = await run(smartRecruitersSource, config, ALL_SOURCES_OK, dutch);
+    // One list request, then one request for the single posting that matches title, country and language.
+    expect(result.calls.map((call) => call.url)).toEqual([
+      "https://api.smartrecruiters.com/v1/companies/Havenwerk/postings?limit=100&offset=0",
+      "https://api.smartrecruiters.com/v1/companies/Havenwerk/postings/744000000000001",
+    ]);
+    // Every posting is still returned, so the scan can count and explain the ones it leaves out.
+    expect(result.jobs).toHaveLength(SMARTRECRUITERS_LIST.content.length);
+    const wanted = result.jobs.find((job) => job.externalId === "Havenwerk:744000000000001");
+    expect(wanted).toMatchObject({
+      url: "https://jobs.smartrecruiters.com/Havenwerk/744000000000001-senior-frontend-engineer",
+      company: "Havenwerk",
+      location: "Rotterdam, Netherlands",
+      countryHints: ["NL"],
+      workArrangement: "hybrid",
+      language: "en",
+    });
+    expect(wanted?.descriptionHtml).toContain("We offer visa sponsorship");
+    expect(wanted?.postedAt?.toISOString()).toBe("2026-11-20T09:00:00.000Z");
+    const inDutch = result.jobs.find((job) => job.externalId === "Havenwerk:744000000000002");
+    expect(inDutch).toMatchObject({ language: "nl", descriptionText: "" });
+    // The whole board was read, so a posting missing from it later has been taken down.
+    expect(result.completeScopes).toEqual(["Havenwerk:"]);
+  });
+
+  it("does not request the text of postings older than the owner's limit", async () => {
+    const result = await run(smartRecruitersSource, config, ALL_SOURCES_OK, {
+      ...dutch,
+      postedAfter: new Date("2026-11-21T00:00:00Z"),
+    });
+    expect(result.calls).toHaveLength(1);
+    expect(result.jobs).toHaveLength(SMARTRECRUITERS_LIST.content.length);
+  });
+
+  it("reports a posting whose text cannot be read and does not treat the board as complete", async () => {
+    const routes = [
+      { match: /Havenwerk\/postings\?/, body: SMARTRECRUITERS_LIST },
+      { match: "Havenwerk/postings/744000000000001", status: 404, body: "gone" },
+    ];
+    const result = await run(smartRecruitersSource, config, routes, dutch);
+    expect(result.jobs.map((job) => job.externalId)).not.toContain("Havenwerk:744000000000001");
+    expect(result.warnings[0]).toMatch(/Havenwerk \(Havenwerk\): "Senior Frontend Engineer" could not be read/);
+    expect(result.completeScopes).toEqual([]);
   });
 });

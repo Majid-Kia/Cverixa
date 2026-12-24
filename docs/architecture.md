@@ -76,8 +76,10 @@ Stage 7 and 8 (render + validate) run on demand through `/api/resumes/[id]/pdf`.
 ```text
 startScan (owner lock) -> executeScan
    -> each enabled source adapter, isolated (sources/http.ts: allow-listed hosts, budget, retries)
-   -> processSourceJob: title match -> country -> arrangement -> classifyVisaSupport -> filters
+   -> processSourceJob: title match -> posting age -> country -> arrangement -> language
+        -> classifyVisaSupport -> filters
    -> dedupeCandidates (across sources) -> saveCandidate (update in place, status untouched)
+   -> closeDelistedListings (boards read in full only)
    -> screenListing: runStructuredTask("job_screening"), cached by description hash
         -> mergeAiSignals (verbatim quotes only)
    -> refreshMatch: computeMatch = matchEvidence + rubric, no AI

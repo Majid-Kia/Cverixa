@@ -12,13 +12,14 @@ import {
   type ListingStatus,
 } from "@/features/job-scanner/constants";
 import { countryName } from "@/features/job-scanner/countries";
+import { isEnglishOrUndetermined } from "@/features/job-scanner/language";
 import { getListing } from "@/features/job-scanner/listings-service";
 import type { Evidence } from "@/features/job-scanner/sponsorship";
 import { sourceLabel } from "@/features/job-scanner/sources/registry";
 import { NotFoundError } from "@/lib/errors";
 import { formatDateTime } from "@/lib/utils";
 import { requireUser } from "@/server/security/session";
-import { MatchScore, RelocationBadge, SponsorshipBadge } from "../badges";
+import { ListingFlags, MatchScore, RelocationBadge, SponsorshipBadge } from "../badges";
 import { ListingStatusSelect } from "../listing-status-select";
 import { AnalyzeListingForm } from "./analyze-listing-form";
 
@@ -46,6 +47,8 @@ const EVENT_LABELS: Record<string, string> = {
   content_updated: "Posting updated",
   tailoring_started: "Resume tailoring started",
   imported: "Imported",
+  closed: "No longer listed",
+  reopened: "Listed again",
 };
 
 function EvidenceList({ items, empty }: { items: Evidence[]; empty: string }) {
@@ -309,8 +312,23 @@ export default async function ListingPage({
               </div>
               <div>
                 <dt className="text-muted text-xs">Last seen at the source</dt>
-                <dd>{formatDateTime(listing.lastSeenAt)}</dd>
+                <dd>
+                  {formatDateTime(listing.lastSeenAt)}
+                  {listing.closedAt ? ` · no longer listed since ${formatDateTime(listing.closedAt)}` : ""}
+                </dd>
               </div>
+              {listing.closedAt || listing.languageRequirement || !isEnglishOrUndetermined(listing.language) ? (
+                <div>
+                  <dt className="text-muted text-xs">Why this listing is hidden by default</dt>
+                  <dd className="mt-1 flex flex-wrap gap-1.5">
+                    <ListingFlags
+                      closedAt={listing.closedAt}
+                      language={listing.language}
+                      languageRequirement={listing.languageRequirement}
+                    />
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </Card>
 

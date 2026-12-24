@@ -41,9 +41,9 @@ const INDEED_HOSTS: Record<string, string> = {
 };
 
 /**
- * Phrases a posting uses when it talks about sponsorship or relocation. These sites have no
- * sponsorship filter; requiring one of these phrases in the posting text is the closest thing.
- * It finds postings that mention the subject, including ones that say sponsorship is not offered.
+ * Phrases a posting uses when it talks about sponsorship or relocation. Indeed has no sponsorship
+ * filter; requiring one of these phrases in the posting text is the closest thing. It finds
+ * postings that mention the subject, including ones that say sponsorship is not offered.
  */
 export const SPONSORSHIP_SEARCH_PHRASES = ["visa sponsorship", "visa support", "work permit", "relocation package"];
 
@@ -52,19 +52,42 @@ export function withSponsorshipPhrases(keyword: string): string {
   return `${keyword} (${SPONSORSHIP_SEARCH_PHRASES.map((phrase) => `"${phrase}"`).join(" OR ")})`;
 }
 
+/**
+ * The request LinkedIn's job search is given, in plain words:
+ * "Frontend Engineer jobs in Germany for English speakers that offer visa sponsorship or relocation support".
+ *
+ * LinkedIn replaced its keyword search with an AI-powered search that reads a description of the
+ * job. Quoted phrases joined with OR, a separate location field and the old filter parameters are
+ * no longer interpreted, so everything goes into the one sentence.
+ */
+export function linkedinQuery(
+  keyword: string,
+  country: { name: string } | null,
+  options: { sponsorship?: boolean; english?: boolean } = {},
+): string {
+  return [
+    `${keyword} jobs`,
+    country ? `in ${country.name}` : "",
+    options.english ? "for English speakers" : "",
+    options.sponsorship ? "that offer visa sponsorship or relocation support" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export const linkedinSource: LinkOnlySource = {
   id: "linkedin",
   displayName: "LinkedIn Jobs",
   mode: "link_only",
   homepage: "https://www.linkedin.com/jobs",
-  description: "Opens a LinkedIn job search for one of your titles and countries in your browser.",
+  description: "Opens LinkedIn's AI-powered job search with a request written from your title, country and filters.",
   limitation:
-    "LinkedIn has no API for discovering jobs: its job APIs are for approved partners to post jobs, and its terms prohibit automated collection of listings. Cverixa therefore does not read LinkedIn. Use the search link, then import a posting you want to track by pasting its link and text.",
-  sponsorshipSearch: true,
+    "LinkedIn has no API for discovering jobs: its job APIs are for approved partners to post jobs, and its terms prohibit automated collection of listings. Cverixa therefore does not read LinkedIn. The link opens LinkedIn's AI-powered job search, which reads a request in plain words instead of keywords and filters; refine the request there. Import a posting you want to track by pasting its link and text.",
+  sponsorshipSearch: "natural_language",
   searchUrl(keyword, country, options) {
-    const url = new URL("https://www.linkedin.com/jobs/search/");
-    url.searchParams.set("keywords", options?.sponsorship ? withSponsorshipPhrases(keyword) : keyword);
-    if (country) url.searchParams.set("location", country.name);
+    // The address of the AI-powered search. The older /jobs/search/ address is being retired.
+    const url = new URL("https://www.linkedin.com/jobs/search-results/");
+    url.searchParams.set("keywords", linkedinQuery(keyword, country, options));
     return url.toString();
   },
 };
@@ -77,7 +100,7 @@ export const indeedSource: LinkOnlySource = {
   description: "Opens an Indeed search for one of your titles on the country's Indeed site.",
   limitation:
     "Indeed no longer offers a public job search API and does not permit automated collection of its listings.",
-  sponsorshipSearch: true,
+  sponsorshipSearch: "phrases",
   searchUrl(keyword, country, options) {
     const host = country ? INDEED_HOSTS[country.code] : "www.indeed.com";
     const url = new URL(`https://${host ?? "www.indeed.com"}/jobs`);
@@ -95,7 +118,7 @@ export const euresSource: LinkOnlySource = {
   description: "Opens a search on the European Job Mobility Portal (EU, EEA and Switzerland).",
   limitation:
     "EURES has no public API for third-party applications; its vacancy data is exchanged between member employment services.",
-  sponsorshipSearch: false,
+  sponsorshipSearch: "none",
   searchUrl(keyword, country) {
     if (country && !EURES_COUNTRIES.has(country.code)) return null;
     const url = new URL("https://europa.eu/eures/portal/jv-se/search");
@@ -116,7 +139,7 @@ export const welcomeToTheJungleSource: LinkOnlySource = {
   homepage: "https://www.welcometothejungle.com",
   description: "Opens a Welcome to the Jungle search for one of your titles and countries.",
   limitation: "Welcome to the Jungle does not publish an API for reading its listings.",
-  sponsorshipSearch: false,
+  sponsorshipSearch: "none",
   searchUrl(keyword, country) {
     const url = new URL("https://www.welcometothejungle.com/en/jobs");
     url.searchParams.set("query", keyword);

@@ -40,6 +40,8 @@ export async function saveJobSearchPreferencesAction(_previous: ActionState, for
       preferRelocation: formData.get("preferRelocation") === "on",
       excludeWorkAuthRequired: formData.get("excludeWorkAuthRequired") === "on",
       excludeNoSponsorship: formData.get("excludeNoSponsorship") === "on",
+      maxPostingAgeDays: formData.get("maxPostingAgeDays") ?? 30,
+      englishOnly: formData.get("englishOnly") === "on",
       aiMatchingEnabled: formData.get("aiMatchingEnabled") === "on",
       maxAnalysesPerScan: formData.get("maxAnalysesPerScan") ?? 25,
       rubric: {
@@ -80,7 +82,6 @@ export async function saveSourceSettingAction(_previous: ActionState, formData: 
     if (formData.has("visaSponsorshipOnlyField")) {
       config.visaSponsorshipOnly = formData.get("visaSponsorshipOnly") === "on";
     }
-    if (formData.has("category")) config.category = String(formData.get("category") ?? "");
     await saveSourceSetting(user.id, { sourceId, enabled: formData.get("enabled") === "on", config });
     revalidatePath("/settings/job-search");
     revalidatePath("/scanner");

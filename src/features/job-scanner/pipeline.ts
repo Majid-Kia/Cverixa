@@ -1,5 +1,6 @@
 import type { ListingArrangement, WorkArrangement } from "./constants";
 import { matchCountries, resolveLocation } from "./countries";
+import { isEnglishOrUndetermined, readLanguage } from "./language";
 import { classifyVisaSupport, type VisaSupport } from "./sponsorship";
 import { buildDedupeKey, canonicalUrl, cleanLine, cleanText, descriptionHash, htmlToText, matchKeywords } from "./text";
 import type { SourceJob } from "./sources/types";
@@ -12,6 +13,10 @@ export interface ListingFilters {
   requireSponsorship: boolean;
   excludeWorkAuthRequired: boolean;
   excludeNoSponsorship: boolean;
+  /** Postings published longer ago than this many days are left out; 0 means no limit. */
+  maxPostingAgeDays: number;
+  /** Keep only postings written in English that do not require another language. */
+  englishOnly: boolean;
 }
 
 /** A posting that passed every filter, normalised and classified, ready to be saved. */
@@ -29,6 +34,10 @@ export interface Candidate {
   description: string;
   descriptionHash: string;
   postedAt: Date | null;
+  /** ISO 639-1 code of the language the posting is written in, "other" or "unknown". */
+  language: string;
+  /** Languages other than English the posting requires ("German"), or null. */
+  languageRequirement: string | null;
   dedupeKey: string;
   visa: VisaSupport;
   matchedKeywords: string[];
@@ -37,9 +46,12 @@ export interface Candidate {
 export type SkipReason =
   | "invalid"
   | "title"
+  | "too_old"
   | "other_country"
   | "unresolved_location"
   | "work_arrangement"
+  | "not_english"
+  | "language_required"
   | "no_sponsorship"
   | "work_authorization_required"
   | "sponsorship_not_stated";
@@ -47,9 +59,12 @@ export type SkipReason =
 export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
   invalid: "Missing title, company or a valid link",
   title: "Title did not match your job titles",
+  too_old: "Published longer ago than your limit",
   other_country: "Located in a country you did not select",
   unresolved_location: "Location could not be mapped to a country",
   work_arrangement: "Work arrangement not among your preferences",
+  not_english: "Posting is not written in English",
+  language_required: "Posting requires a language other than English",
   no_sponsorship: "Posting excludes visa sponsorship",
   work_authorization_required: "Posting requires existing work authorisation",
   sponsorship_not_stated: "Sponsorship not stated (you require it)",
@@ -76,15 +91,23 @@ export function inferArrangement(
   return "unknown";
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The moment before which a posting is too old for these filters, or null when there is no limit. */
+export function postingCutoff(maxPostingAgeDays: number, now: Date): Date | null {
+  return maxPostingAgeDays > 0 ? new Date(now.getTime() - maxPostingAgeDays * DAY_MS) : null;
+}
+
 /**
  * Turn one posting from a source into a candidate listing, or say why it is
- * left out. Order matters for cost: cheap checks (title, country) run before
- * the description is converted and classified.
+ * left out. Order matters for cost: cheap checks (title, age, country) run
+ * before the description is converted and classified.
  */
 export function processSourceJob(
   job: SourceJob,
   source: { id: string; label: string },
   filters: ListingFilters,
+  now: Date = new Date(),
 ): Processed {
   const url = canonicalUrl(job.url);
   const title = cleanLine(job.title);
@@ -93,6 +116,11 @@ export function processSourceJob(
 
   const matchedKeywords = matchKeywords(title, filters.keywords);
   if (matchedKeywords.length === 0) return { kind: "skip", reason: "title" };
+
+  // A posting without a date cannot be judged and is kept; the sources scanned here all give one.
+  const postedAt = job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null;
+  const cutoff = postingCutoff(filters.maxPostingAgeDays, now);
+  if (cutoff && postedAt && postedAt < cutoff) return { kind: "skip", reason: "too_old" };
 
   const location = cleanLine(job.location);
   const resolution = resolveLocation(location, job.countryHints ?? []);
@@ -110,6 +138,12 @@ export function processSourceJob(
     !filters.workArrangements.includes(workArrangement)
   ) {
     return { kind: "skip", reason: "work_arrangement" };
+  }
+
+  const language = readLanguage({ title, description, hint: job.language });
+  if (filters.englishOnly) {
+    if (!isEnglishOrUndetermined(language.language)) return { kind: "skip", reason: "not_english" };
+    if (language.requirement) return { kind: "skip", reason: "language_required" };
   }
 
   const visa = classifyVisaSupport(description, {
@@ -141,7 +175,9 @@ export function processSourceJob(
       workArrangement,
       description,
       descriptionHash: descriptionHash(description),
-      postedAt: job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,
+      postedAt,
+      language: language.language,
+      languageRequirement: language.requirement,
       dedupeKey: buildDedupeKey({ company, title, countryCode: country.countryCode, city: resolution.city }),
       visa,
       matchedKeywords,
